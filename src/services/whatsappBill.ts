@@ -6,6 +6,7 @@ import { getSetting, setSetting } from './settings.ts';
 import { cloudLink } from './salesSync.ts';
 import { loadInvoiceFull } from './invoiceView.ts';
 import type { InvoiceFull } from './invoiceView.ts';
+import { storedPlan } from '../licence/plan.ts';
 
 /**
  * Bills on WhatsApp through PosiNext Cloud (posinext-cloud hub/src/whatsapp-bills.ts). Two ways, both off unless used:
@@ -41,6 +42,7 @@ export function shareCode(ctx: Ctx, invoiceId: string): string {
 /** What a bill's QR opens, per invoice: null when the QR is off or this POS is not linked with the cloud. */
 export function whatsappQrFor(ctx: Ctx): ((invoiceId: string) => string) | null {
   if (getSetting(ctx, WHATSAPP_QR) !== '1') return null;
+  if (storedPlan(ctx) === 'free') return null; // bills on WhatsApp are not in the Free plan (src/licence/plan.ts)
   const link = cloudLink(ctx);
   if (!link) return null;
   const base = link.url.replace(/\/+$/, '');

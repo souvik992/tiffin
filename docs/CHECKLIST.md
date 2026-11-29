@@ -152,6 +152,7 @@ Order follows the project plan in `CLAUDE.md`.
 - [ ] Tiffin Data Manager: install the built installer on a clean PC (with and without the POS), open real data of an older POS (view only), restore on a shop PC; a "POS open" check that is not by program name (today: TiffinPOS.exe in the task list)
 - [ ] Code-signing certificate (the installer is unsigned: SmartScreen warns) and an update server (any static HTTPS host)
 - [x] Licensing (fine-dine ADR-0007, P8-10): keys from DinePOS Cloud bound to the PC and labelled `tiffin_qsr`; lock screen (sign in for the 30-day trial, Renew, enter a key); warnings, 7 days of grace; installs that had bills get 30 days to activate; hourly renewals; `src/licence/`, `test/licence.test.ts`. Enforced in the installed desktop app only.
+- [x] Free plan (2026-11-29, PosiNext Cloud, like Zoho POS's Free): a key with the feature `plan:free` refuses bills on WhatsApp (and leaves the bill's WhatsApp QR off), purchases, recipes, a second prep station and a second owner or manager (`PLAN_REQUIRED`, `src/licence/plan.ts`, routes in `src/http/server.ts`); billing, KOTs, stock, reports, the ODS and EDC add-ons stay. What was set up before keeps working. The UI shows the refusal's message; it does not hide the buttons yet.
 - [ ] Licensing on Android: not enforced yet (the hardware id needs a stable Android device id first)
 
 ### Then: integrations and scale

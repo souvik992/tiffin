@@ -9,6 +9,7 @@ import { audit } from '../services/audit.ts';
 import { verifyKey, type TrustedKey, type Verified } from './key.ts';
 import { licenceStatus } from './status.ts';
 import { publicKeyFromBase64 } from './signing.ts';
+import { planOf, type Plan } from './plan.ts';
 
 export const PRODUCT = 'tiffin_qsr';
 export const INSTALL_GRACE_DAYS = 30;
@@ -42,6 +43,8 @@ export interface LicenceInfo {
   message: string;
   hardwareId: string;
   trial: boolean;
+  /** The Free plan (key feature `plan:free`): what the paid plans add is refused (src/licence/plan.ts). */
+  plan: Plan;
   licensee: string | null;
   expiresAt: string | null;
   daysLeft: number | null;
@@ -80,18 +83,18 @@ const verify = (cfg: LicenceConfig, key: string): Verified => verifyKey(key, cfg
 export function licenceInfo(ctx: Ctx, cfg: LicenceConfig): LicenceInfo {
   const r = row(ctx);
   const base = { enforced: cfg.enforced, hardwareId: cfg.hardwareId, linked: Boolean(r.device_key), renewUrl: `${PORTAL_URL}/app/plans`, portalUrl: PORTAL_URL };
-  const empty = { trial: false, licensee: null, expiresAt: null, daysLeft: null, graceEndsAt: null };
+  const empty = { trial: false, plan: 'full' as Plan, licensee: null, expiresAt: null, daysLeft: null, graceEndsAt: null };
   if (!cfg.enforced) return { ...base, ...empty, usable: true, state: 'off', message: 'Licences are not checked in this development run.' };
   const t = now(ctx);
   const v = r.key_text ? verify(cfg, r.key_text) : null;
   const s = licenceStatus(v, new Date(t));
   const info: LicenceInfo = {
-    ...base, usable: s.usable, state: s.state, trial: s.trial, licensee: s.licensee ?? null, expiresAt: s.expiresAt ?? null,
+    ...base, usable: s.usable, state: s.state, trial: s.trial, plan: v?.ok ? planOf(v.payload.features) : 'full', licensee: s.licensee ?? null, expiresAt: s.expiresAt ?? null,
     daysLeft: s.daysLeft ?? null, graceEndsAt: s.graceEndsAt ?? null, message: '',
   };
   const left = (n: number) => `${n} day${n === 1 ? '' : 's'} left`;
   switch (s.state) {
-    case 'ok': info.message = s.trial ? `Free trial until ${dateText(s.expiresAt!)} (${left(s.daysLeft!)}).` : `Licensed to ${s.licensee} until ${dateText(s.expiresAt!)}.`; break;
+    case 'ok': info.message = s.trial ? `Free trial until ${dateText(s.expiresAt!)} (${left(s.daysLeft!)}).` : info.plan === 'free' ? `Free plan for ${s.licensee}: one PC, renewed by itself while linked to PosiNext Cloud.` : `Licensed to ${s.licensee} until ${dateText(s.expiresAt!)}.`; break;
     case 'expiring': info.message = s.trial ? `The free trial ends on ${dateText(s.expiresAt!)} (${left(s.daysLeft!)}). Renew to keep billing.` : `The licence ends on ${dateText(s.expiresAt!)} (${left(s.daysLeft!)}). Renew it in time.`; break;
     case 'grace': info.message = `The licence ended on ${dateText(s.expiresAt!)}. quickPOS stops on ${dateText(s.graceEndsAt!)} unless it is renewed.`; break;
     case 'expired': info.message = `The licence ended on ${dateText(s.expiresAt!)}. Renew it, or enter a new key, to use quickPOS.`; break;
@@ -101,7 +104,7 @@ export function licenceInfo(ctx: Ctx, cfg: LicenceConfig): LicenceInfo {
   // an install that had bills before licensing: 30 days to activate
   if (!s.usable && r.grace_until !== null && t < r.grace_until) {
     const days = Math.ceil((r.grace_until - t) / DAY);
-    return { ...info, usable: true, state: 'activate', daysLeft: days, graceEndsAt: new Date(r.grace_until).toISOString(),
+    return { ...info, plan: 'full', usable: true, state: 'activate', daysLeft: days, graceEndsAt: new Date(r.grace_until).toISOString(),
       message: `quickPOS now needs a licence. Sign in with your account by ${dateText(new Date(r.grace_until).toISOString())} (${left(days)}) to keep billing.` };
   }
   return info;

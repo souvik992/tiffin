@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
 import { EMPTY_ADDONS } from '../addons/host.ts';
 import type { LoadedAddons } from '../addons/host.ts';
-import { AppError } from '../store/db.ts';
+import { AppError, get } from '../store/db.ts';
 import type { Actor, Ctx } from '../services/ctx.ts';
 import { assertPerm } from '../services/permissions.ts';
 import { authenticate, changePin, confirmPin, createUser, deactivateUser, listLoginUsers, listUsers, lockSession, login, loginByMobile, logout, unlockSession, reactivateUser, setupFirstRun, updateUser } from '../services/auth.ts';
@@ -45,6 +45,7 @@ import { istDay } from '../core/numbering.ts';
 import { arr, bool, discount, int, nullable, obj, oneOf, opt, override, payment, str } from './validate.ts';
 import { createCoupon, listCoupons, updateCoupon } from '../services/coupons.ts';
 import type { V } from './validate.ts';
+import { planRequired, type PaidFeature } from '../licence/plan.ts';
 import { activate, installKey, licenceInfo, DEFAULT_CLOUD_URL, TRUSTED_KEYS, type LicenceConfig, type LicenceInfo } from '../licence/service.ts';
 import { hardwareId } from '../licence/hardware.ts';
 
@@ -53,7 +54,7 @@ interface RC {
   req: IncomingMessage; res: ServerResponse;
 }
 type Handler = (c: RC) => unknown | Promise<unknown>;
-interface Route { method: string; re: RegExp; keys: string[]; auth: boolean; idem: boolean; handler: Handler; format?: 'json' | 'csv' | 'sse'; /** P8-10: answers while the POS is locked for its licence */ unlicensed?: boolean }
+interface Route { method: string; re: RegExp; keys: string[]; auth: boolean; idem: boolean; handler: Handler; format?: 'json' | 'csv' | 'sse'; /** P8-10: answers while the POS is locked for its licence */ unlicensed?: boolean; /** Not in the Free plan (src/licence/plan.ts) */ paid?: PaidFeature }
 
 const MAX_BODY = 2_000_000;
 
@@ -73,11 +74,14 @@ const DEV_LICENCE: LicenceConfig = { enforced: false, hardwareId: '', cloudUrl: 
 
 export function buildRoutes(opts: { queue?: PrintQueue | null; addons?: LoadedAddons; restart?: () => void; licence?: LicenceGate }): Route[] {
   const routes: Route[] = [];
-  const add = (method: string, path: string, o: { auth?: boolean; idem?: boolean; format?: Route['format']; unlicensed?: boolean }, handler: Handler) => {
+  const add = (method: string, path: string, o: { auth?: boolean; idem?: boolean; format?: Route['format']; unlicensed?: boolean; paid?: PaidFeature }, handler: Handler) => {
     const keys: string[] = [];
     const re = new RegExp('^' + path.replace(/:([a-zA-Z]+)/g, (_, k: string) => { keys.push(k); return '([^/]+)'; }) + '$');
-    routes.push({ method, re, keys, auth: o.auth !== false, idem: o.idem ?? method !== 'GET', handler, format: o.format, unlicensed: o.unlicensed === true });
+    routes.push({ method, re, keys, auth: o.auth !== false, idem: o.idem ?? method !== 'GET', handler, format: o.format, unlicensed: o.unlicensed === true, ...(o.paid ? { paid: o.paid } : {}) });
   };
+  // the Free plan: some changes depend on what is there already (one prep station, one owner or manager)
+  const onFree = (c: RC) => Boolean(opts.licence?.cfg.enforced) && opts.licence!.info(c.ctx).plan === 'free';
+  const managers = (c: RC, except: string | null) => get<{ n: number }>(c.ctx.db, "SELECT count(*) n FROM app_user WHERE role IN ('owner','manager') AND active=1 AND deleted_at IS NULL AND id IS NOT ?", except)!.n;
   const body = <T>(c: RC, v: V<T>): T => v(c.body, '');
   const rid = (c: RC) => c.requestId;
   const num = (q: URLSearchParams, k: string): number | undefined => { const v = q.get(k); if (v === null || v === '') return undefined; const n = Number(v); if (!Number.isSafeInteger(n)) throw new AppError('VALIDATION', `${k} must be a whole number`); return n; };
@@ -205,7 +209,10 @@ export function buildRoutes(opts: { queue?: PrintQueue | null; addons?: LoadedAd
   add('DELETE', '/api/kot/designs/:slot', {}, (c) => clearKotDesign(c.ctx, c.actor, rid(c), c.params.slot!));
   // prep stations (Menu > Prep stations)
   add('GET', '/api/prep-stations', {}, (c) => { assertPerm(c.actor, 'catalog.read'); return listStations(c.ctx); });
-  add('POST', '/api/prep-stations', {}, (c) => createStation(c.ctx, c.actor, rid(c), body(c, obj({ name: str({ min: 1, max: 30 }) }))));
+  add('POST', '/api/prep-stations', {}, (c) => {
+    if (onFree(c) && get<{ n: number }>(c.ctx.db, 'SELECT count(*) n FROM prep_station WHERE deleted_at IS NULL')!.n >= 1) throw planRequired('stations');
+    return createStation(c.ctx, c.actor, rid(c), body(c, obj({ name: str({ min: 1, max: 30 }) })));
+  });
   add('PATCH', '/api/prep-stations/:id', {}, (c) => updateStation(c.ctx, c.actor, rid(c), c.params.id!, body(c, obj({ name: opt(str({ min: 1, max: 30 })), categoryIds: opt(arr(str({ min: 1, max: 64 }), { max: 5000 })), itemIds: opt(arr(str({ min: 1, max: 64 }), { max: 5000 })) }))));
   add('DELETE', '/api/prep-stations/:id', {}, (c) => deleteStation(c.ctx, c.actor, rid(c), c.params.id!));
   add('POST', '/api/invoices/:id/kot-reprint', {}, (c) => { const b = body(c, obj({ override: opt(override) })); return reprintKot(c.ctx, c.actor, rid(c), { invoiceId: c.params.id! }, (perm) => requireApproval(c.ctx, c.actor, perm, b.override)); });
@@ -213,7 +220,7 @@ export function buildRoutes(opts: { queue?: PrintQueue | null; addons?: LoadedAd
   add('POST', '/api/invoices/:id/reprint', {}, (c) => reprintInvoice(c.ctx, c.actor, rid(c), { invoiceId: c.params.id!, ...body(c, obj({ override: opt(override) })) }));
   // bills on WhatsApp through PosiNext Cloud (services/whatsappBill.ts); nothing is written here, so no request id
   add('GET', '/api/whatsapp', {}, (c) => whatsappStatus(c.ctx, c.actor));
-  add('POST', '/api/invoices/:id/whatsapp', { idem: false }, (c) => sendBillOnWhatsApp(c.ctx, c.actor, { invoiceId: c.params.id!, ...body(c, obj({ mobile: str({ min: 1, max: 20 }) })) }));
+  add('POST', '/api/invoices/:id/whatsapp', { idem: false, paid: 'whatsapp' }, (c) => sendBillOnWhatsApp(c.ctx, c.actor, { invoiceId: c.params.id!, ...body(c, obj({ mobile: str({ min: 1, max: 20 }) })) }));
 
   // ---- shifts ----
   add('GET', '/api/shifts/current', {}, (c) => currentShift(c.ctx));
@@ -291,19 +298,27 @@ export function buildRoutes(opts: { queue?: PrintQueue | null; addons?: LoadedAd
   add('GET', '/api/stock/items/:id/movements', {}, (c) => { assertPerm(c.actor, 'stock.read'); return listMovements(c.ctx, c.params.id!, num(c.query, 'limit') ?? 100); });
   add('POST', '/api/purchases/preview', { idem: false }, (c) => { assertPerm(c.actor, 'stock.read'); return previewPurchase(c.ctx, body(c, obj({ lines: purchaseLines })).lines); });
   add('GET', '/api/purchases', {}, (c) => { assertPerm(c.actor, 'stock.read'); return listPurchases(c.ctx, { limit: num(c.query, 'limit'), offset: num(c.query, 'offset') }); });
-  add('POST', '/api/purchases', {}, (c) => createPurchase(c.ctx, c.actor, rid(c), body(c, obj({ supplierName: str({ min: 1, max: 80 }), supplierGstin: opt(nullable(str({ max: 15 }))), billNo: opt(nullable(str({ max: 40 }))), billDate: opt(nullable(str({ max: 10 }))), note: opt(nullable(str({ max: 200 }))), lines: purchaseLines }))));
+  add('POST', '/api/purchases', { paid: 'purchases' }, (c) => createPurchase(c.ctx, c.actor, rid(c), body(c, obj({ supplierName: str({ min: 1, max: 80 }), supplierGstin: opt(nullable(str({ max: 15 }))), billNo: opt(nullable(str({ max: 40 }))), billDate: opt(nullable(str({ max: 10 }))), note: opt(nullable(str({ max: 200 }))), lines: purchaseLines }))));
   add('GET', '/api/purchases/:id', {}, (c) => { assertPerm(c.actor, 'stock.read'); return getPurchase(c.ctx, c.params.id!); });
   add('POST', '/api/purchases/:id/void', {}, (c) => voidPurchase(c.ctx, c.actor, rid(c), { purchaseId: c.params.id!, ...body(c, obj({ reason: str({ min: 1, max: 200 }) })) }));
   add('GET', '/api/recipes', {}, (c) => { assertPerm(c.actor, 'stock.read'); return listRecipes(c.ctx); });
   add('GET', '/api/recipes/:itemId', {}, (c) => { assertPerm(c.actor, 'stock.read'); return getRecipe(c.ctx, c.params.itemId!); });
-  add('PUT', '/api/recipes/:itemId', {}, (c) => setRecipe(c.ctx, c.actor, rid(c), c.params.itemId!, body(c, obj({ lines: arr(obj({ stockItemId: str({ min: 1, max: 64 }), qtyMilli: int({ min: 1 }) }), { max: 50 }) })).lines));
+  add('PUT', '/api/recipes/:itemId', { paid: 'recipes' }, (c) => setRecipe(c.ctx, c.actor, rid(c), c.params.itemId!, body(c, obj({ lines: arr(obj({ stockItemId: str({ min: 1, max: 64 }), qtyMilli: int({ min: 1 }) }), { max: 50 }) })).lines));
 
   // ---- users, settings, admin ----
-  add('POST', '/api/users', {}, (c) => createUser(c.ctx, c.actor, rid(c), body(c, obj({ name: str({ min: 1, max: 60 }), role: oneOf('owner', 'manager', 'cashier'), pin: str({ min: 4, max: 6 }), mobile: opt(nullable(str({ max: 10 }))) }))));
+  add('POST', '/api/users', {}, (c) => {
+    const b = body(c, obj({ name: str({ min: 1, max: 60 }), role: oneOf('owner', 'manager', 'cashier'), pin: str({ min: 4, max: 6 }), mobile: opt(nullable(str({ max: 10 }))) }));
+    if (b.role !== 'cashier' && onFree(c) && managers(c, null) >= 1) throw planRequired('managers');
+    return createUser(c.ctx, c.actor, rid(c), b);
+  });
   add('POST', '/api/users/:id/pin', {}, (c) => changePin(c.ctx, c.actor, rid(c), { userId: c.params.id!, ...body(c, obj({ newPin: str({ min: 4, max: 6 }), currentPin: opt(str({ max: 6 })) })) }));
   add('POST', '/api/users/:id/deactivate', {}, (c) => deactivateUser(c.ctx, c.actor, rid(c), c.params.id!));
   add('GET', '/api/users', {}, (c) => listUsers(c.ctx, c.actor));
-  add('PATCH', '/api/users/:id', {}, (c) => updateUser(c.ctx, c.actor, rid(c), { userId: c.params.id!, ...body(c, obj({ name: str({ min: 1, max: 60 }), role: oneOf('owner', 'manager', 'cashier'), mobile: opt(nullable(str({ max: 10 }))) })) }));
+  add('PATCH', '/api/users/:id', {}, (c) => {
+    const b = body(c, obj({ name: str({ min: 1, max: 60 }), role: oneOf('owner', 'manager', 'cashier'), mobile: opt(nullable(str({ max: 10 }))) }));
+    if (b.role !== 'cashier' && onFree(c) && managers(c, c.params.id!) >= 1) throw planRequired('managers');
+    return updateUser(c.ctx, c.actor, rid(c), { userId: c.params.id!, ...b });
+  });
   add('POST', '/api/users/:id/reactivate', {}, (c) => reactivateUser(c.ctx, c.actor, rid(c), c.params.id!));
   add('GET', '/api/settings', {}, (c) => { assertPerm(c.actor, 'settings.write'); return allSettings(c.ctx); });
   add('PUT', '/api/settings', {}, (c) => {
@@ -479,6 +494,7 @@ export function createServer(ctx: Ctx, opts: ServerOptions = {}): http.Server {
       if (!route.unlicensed && gate.cfg.enforced) {
         const lic = gate.info(ctx);
         if (!lic.usable) throw new AppError('LICENCE_REQUIRED', lic.message, 403, { licence: lic });
+        if (route.paid && lic.plan === 'free') throw planRequired(route.paid);
       }
       const mutating = req.method !== 'GET' && req.method !== 'HEAD';
       // Forces a CORS preflight for cross-site pages, which this server never approves.

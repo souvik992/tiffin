@@ -8,6 +8,7 @@ import { generateSigningKeyPair, loadSigningKey, publicKeyFromBase64 } from '../
 import { signKey, type TrustedKey } from '../src/licence/key.ts';
 import type { LicenceConfig } from '../src/licence/service.ts';
 import { renew } from '../src/licence/service.ts';
+import { storedPlan } from '../src/licence/plan.ts';
 import { makeEnv, quickBill, rid, startShift } from './helpers.ts';
 import type { Env } from './helpers.ts';
 
@@ -17,10 +18,10 @@ const cloudPair = generateSigningKeyPair();
 const cloudKey = loadSigningKey(cloudPair.privateKeyPem);
 const trusted: TrustedKey[] = [{ id: 'cloud', publicKey: publicKeyFromBase64(cloudPair.publicKeyBase64), maxDays: 400 }];
 
-function key(env: Env, o: { days?: number; product?: string; hardwareId?: string; trial?: boolean; from?: number } = {}): string {
+function key(env: Env, o: { days?: number; product?: string; hardwareId?: string; trial?: boolean; from?: number; features?: string[] } = {}): string {
   const from = o.from ?? env.clock.now();
   return signKey({ kid: 'cloud', licensee: 'Chai Point', hardwareId: o.hardwareId ?? HW, issuedAt: new Date(from), expiresAt: new Date(from + (o.days ?? 30) * DAY),
-    seats: { terminals: 1, captains: 0, kds: 1 }, features: o.trial === false ? [] : ['trial'], ...(o.product === undefined ? { product: 'tiffin_qsr' } : o.product === '' ? {} : { product: o.product }) }, cloudKey);
+    seats: { terminals: 1, captains: 0, kds: 1 }, features: o.features ?? (o.trial === false ? [] : ['trial']), ...(o.product === undefined ? { product: 'tiffin_qsr' } : o.product === '' ? {} : { product: o.product }) }, cloudKey);
 }
 
 /** A stand-in DinePOS Cloud: /v1/activate and /v1/pos/licence. */
@@ -188,4 +189,45 @@ test('licence: a Mac is identified by its hardware UUID (not its network name, w
   assert.equal(macPlatformUuid(ioreg), '4A1B2C3D-0000-1111-2222-333344445555');
   assert.equal(macPlatformUuid(''), '');
   assert.match(formatHardwareId([macPlatformUuid(ioreg)]), HARDWARE_ID_PATTERN);
+});
+
+test('licence: the Free plan (key feature plan:free) refuses what the paid plans add; other keys keep everything', async () => {
+  for (const plan of ['free', 'full'] as const) {
+    const api = await start();
+    try {
+      const inst = await api.call('POST', '/api/licence/install', { body: { key: key(api.env, { days: 90, features: plan === 'free' ? ['plan:free'] : [] }) } });
+      assert.deepEqual([inst.json.state, inst.json.plan], ['ok', plan], JSON.stringify(inst.json));
+      if (plan === 'free') assert.match(inst.json.message, /Free plan/);
+      assert.equal(storedPlan(api.env.ctx), plan, 'the WhatsApp QR on bills is left off on the Free plan');
+      const owner = (await api.login('Owner', '1234')).json.token as string;
+      const refused = (r: { status: number; json: any }) => r.status === 403 && r.json.error?.code === 'PLAN_REQUIRED';
+      const free = plan === 'free';
+      // whole features: bills on WhatsApp, purchases, recipes
+      const wa = await api.call('POST', '/api/invoices/x/whatsapp', { token: owner, body: { mobile: '9876543210' } });
+      assert.equal(refused(wa), free, JSON.stringify(wa.json));
+      if (free) assert.match(wa.json.error.message, /Bills on WhatsApp is not in the Free plan/);
+      const stock = await api.call('POST', '/api/stock/items', { token: owner, body: { name: 'Milk', unit: 'l' } });
+      assert.equal(stock.status, 200, 'stock is in the Free plan: ' + JSON.stringify(stock.json));
+      const pur = await api.call('POST', '/api/purchases', { token: owner, body: { supplierName: 'Dairy', lines: [{ stockItemId: stock.json.id, qtyMilli: 1000, unitCost: 5000 }] } });
+      assert.equal(refused(pur), free, JSON.stringify(pur.json));
+      const items = (await api.call('GET', '/api/catalog', { token: owner })).json;
+      const itemId = (items.items ?? items)[0]?.id ?? 'x';
+      const rec = await api.call('PUT', `/api/recipes/${itemId}`, { token: owner, body: { lines: [{ stockItemId: stock.json.id, qtyMilli: 200 }] } });
+      assert.equal(refused(rec), free, JSON.stringify(rec.json));
+      // one prep station
+      const before = (await api.call('GET', '/api/prep-stations', { token: owner })).json;
+      const n = (Array.isArray(before) ? before : before.stations ?? []).length;
+      const st1 = await api.call('POST', '/api/prep-stations', { token: owner, body: { name: 'Kitchen' } });
+      assert.equal(refused(st1), free && n >= 1);
+      const st2 = await api.call('POST', '/api/prep-stations', { token: owner, body: { name: 'Bar' } });
+      assert.equal(refused(st2), free, JSON.stringify(st2.json));
+      // one owner or manager (the seed has an owner and a manager already); cashiers are not limited
+      assert.equal(refused(await api.call('POST', '/api/users', { token: owner, body: { name: 'Ravi', role: 'manager', pin: '4321' } })), free);
+      const cashier = await api.call('POST', '/api/users', { token: owner, body: { name: 'Meena', role: 'cashier', pin: '5432' } });
+      assert.equal(cashier.status, 200, JSON.stringify(cashier.json));
+      assert.equal(refused(await api.call('PATCH', `/api/users/${cashier.json.id}`, { token: owner, body: { name: 'Meena', role: 'manager' } })), free);
+      // billing goes on
+      assert.equal((await api.call('GET', '/api/reports/daily?from=2026-01-01&to=2026-01-02', { token: owner })).status, 200);
+    } finally { await api.close(); }
+  }
 });
