@@ -14,7 +14,8 @@ import { UsersSettings } from './UsersSettings.tsx';
 import { CouponsSettings } from './CouponsSettings.tsx';
 import { DeviceSettings } from './DeviceSettings.tsx';
 import { BackupSettings } from './BackupSettings.tsx';
-import { onAndroid, onIos } from '../lib/android.ts';
+import { allowLocalNetwork, bluetoothState, localNetworkAllowed, onAndroid, onIos, openBluetoothSettings } from '../lib/android.ts';
+import type { BluetoothState } from '../lib/android.ts';
 import { onDesktop } from '../lib/desktop.ts';
 import { useAddons } from '../lib/addons.ts';
 import { LicencePanel, useLicence } from './Licence.tsx';
@@ -432,13 +433,29 @@ function WifiPicker({ value, onPick }: { value: string; onPick: (addr: string, n
   const [scanned, setScanned] = useState(0);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
+  const [lanOk, setLanOk] = useState(localNetworkAllowed);
+  // back from Android's permission question or Settings: look again
+  useEffect(() => {
+    const again = () => { if (document.visibilityState === 'visible') setLanOk(localNetworkAllowed()); };
+    document.addEventListener('visibilitychange', again);
+    window.addEventListener('focus', again);
+    return () => { document.removeEventListener('visibilitychange', again); window.removeEventListener('focus', again); };
+  }, []);
   const scan = async () => {
+    setLanOk(localNetworkAllowed());
     setLoading(true); setErr('');
     try { const r = await api.discoverPrinters(); setFound(r.found); setScanned(r.scanned); } catch (e) { setErr(e instanceof ApiError ? e.message : messageOf(e)); } finally { setLoading(false); }
   };
   return (
     <Picker title="Printers on this network" loading={loading} onRefresh={() => void scan()} refreshLabel="Find printers">
-      <p className="text-xs text-muted-foreground">The printer and this PC must be on the same Wi-Fi or network. Most receipt printers print their IP address when you hold the feed button while switching them on.</p>
+      <p className="text-xs text-muted-foreground">The printer and this {onAndroid() ? 'device' : 'PC'} must be on the same Wi-Fi or network. Most receipt printers print their IP address when you hold the feed button while switching them on.</p>
+      {!lanOk && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm">
+          <CircleAlert className="h-4 w-4 shrink-0 text-destructive" />
+          <span className="min-w-0 flex-1">Android does not let quickPOS reach printers on your Wi-Fi yet. Tap Allow (Nearby devices / local network).</span>
+          <button type="button" className="btn-primary h-9" onClick={() => allowLocalNetwork()}>Allow</button>
+        </div>
+      )}
       {err && <p className="mt-1 text-sm text-destructive">{err}</p>}
       {found && (found.length === 0
         ? <p className="mt-2 text-sm text-muted-foreground">No printer answered on port 9100 ({scanned} addresses checked). Check it is on and connected, or type its IP below.</p>
@@ -462,19 +479,37 @@ function AndroidPicker({ kind, value, onPick }: { kind: 'usb' | 'bluetooth'; val
   const [err, setErr] = useState('');
   const ios = onIos();
   const prefix = kind === 'usb' ? 'usb:' : ios ? 'ble:' : 'bt:';
+  const [bt, setBt] = useState<BluetoothState | null>(null);
   const load = useCallback(() => {
-    setLoading(true); setErr('');
+    setLoading(true); setErr(''); setBt(kind === 'bluetooth' ? bluetoothState() : null);
     api.usbDevices(true).then((r) => setList(r.devices.filter((d) => d.transport === 'android' && d.address.startsWith(prefix)))).catch((e) => setErr(messageOf(e))).finally(() => setLoading(false));
-  }, [api, prefix]);
+  }, [api, prefix, kind]);
   useEffect(load, [load]);
+  // back from Android's Bluetooth settings or permission question: look again
+  useEffect(() => {
+    if (kind !== 'bluetooth' || ios) return;
+    const again = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', again);
+    return () => document.removeEventListener('visibilitychange', again);
+  }, [kind, ios, load]);
   return (
     <Picker title={kind === 'usb' ? 'USB printers on this device' : ios ? 'Bluetooth printers nearby' : 'Built-in and Bluetooth printers'} loading={loading} onRefresh={load} refreshLabel="Refresh">
       <p className="mb-2 text-xs text-muted-foreground">{kind === 'usb'
-        ? 'Plug the printer in with a USB (OTG) cable. The first print asks you to allow it: tap OK.'
+        ? 'Plug the printer in with a USB (OTG or Type-C) cable. When Android asks to open quickPOS or to allow the printer, tick "Always" and tap OK; the bill then prints.'
         : ios ? 'Switch the printer on and keep it near this iPhone or iPad, then press Refresh. Do not pair it in iOS Settings; allow Bluetooth for quickPOS when asked. Printers that only have classic Bluetooth (no Bluetooth LE) cannot work with an iPhone: use a Wi-Fi printer instead.'
-        : 'A POS machine with a printer shows "Built-in printer". For another printer, pair it first in Android Settings, Bluetooth (PIN often 0000 or 1234), and allow Nearby devices for quickPOS.'}</p>
+        : 'A POS machine with a printer shows "Built-in printer". For another printer, tap Pair a new printer and pair it in Android Bluetooth settings (PIN often 0000 or 1234).'}</p>
+      {bt && bt !== 'on' && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm">
+          <CircleAlert className="h-4 w-4 shrink-0 text-destructive" />
+          <span className="min-w-0 flex-1">{bt === 'off' ? 'Bluetooth is off on this device.' : bt === 'not_allowed' ? 'quickPOS is not allowed to use Bluetooth (Nearby devices).' : 'This device has no Bluetooth. Use a USB or Wi-Fi printer.'}</span>
+          {bt !== 'none' && <button type="button" className="btn-primary h-9" onClick={() => openBluetoothSettings()}>{bt === 'off' ? 'Turn on Bluetooth' : 'Allow'}</button>}
+        </div>
+      )}
+      {kind === 'bluetooth' && !ios && bt === 'on' && (
+        <button type="button" className="btn-ghost mb-2 h-9" onClick={() => openBluetoothSettings()}><Bluetooth className="h-4 w-4" /> Pair a new printer</button>
+      )}
       {err && <p className="text-sm text-destructive">{err}</p>}
-      {list?.length === 0 && <p className="text-sm text-muted-foreground">{kind === 'usb' ? 'No USB printer is plugged in.' : ios ? 'No Bluetooth printer found nearby. Is it switched on, and is Bluetooth allowed for quickPOS (iOS Settings, quickPOS)?' : 'No printer found. Pair it in Android Settings, then press Refresh.'}</p>}
+      {list?.length === 0 && <p className="text-sm text-muted-foreground">{kind === 'usb' ? 'No USB printer is plugged in.' : ios ? 'No Bluetooth printer found nearby. Is it switched on, and is Bluetooth allowed for quickPOS (iOS Settings, quickPOS)?' : 'No printer found. Switch the printer on, tap Pair a new printer, pair it (PIN often 0000 or 1234), then come back here.'}</p>}
       <ul className="max-h-48 space-y-1 overflow-y-auto">
         {list?.map((d) => (
           <li key={d.key}><button type="button" aria-pressed={value === d.address} onClick={() => onPick(d.address, d.name)}

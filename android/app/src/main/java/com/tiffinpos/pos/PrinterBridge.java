@@ -8,8 +8,10 @@ import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothSocket;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -32,15 +34,23 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -61,6 +71,9 @@ final class PrinterBridge {
     private final String token;
     private ServerSocket server;
     private final Object printLock = new Object(); // one print at a time per device keeps receipts whole
+    private final Object usbAskLock = new Object();
+    /** How long a print waits for the cashier to answer Android's "allow the USB printer" question. */
+    private static final long USB_ASK_MS = 45_000;
 
     PrinterBridge(Context ctx) {
         this.ctx = ctx.getApplicationContext();
@@ -99,6 +112,7 @@ final class PrinterBridge {
             if (!sameToken(req.optString("token"))) res = fail("Not allowed.");
             else switch (req.optString("op")) {
                 case "list": res = list(); break;
+                case "network": res = network(); break;
                 case "print": {
                     int n = req.optInt("length", -1);
                     if (n < 0 || n > MAX_JOB) { res = fail("The print job is too large."); break; }
@@ -194,21 +208,27 @@ final class PrinterBridge {
         BluetoothAdapter bt = adapter();
         if (bt != null && canUseBluetooth() && bt.isEnabled()) {
             Set<BluetoothDevice> paired = bt.getBondedDevices();
+            JSONArray others = new JSONArray(); // paired devices that do not look like printers: listed last
             for (BluetoothDevice d : paired) {
                 String name = d.getName() == null ? "" : d.getName();
                 BluetoothClass c = d.getBluetoothClass();
                 int major = c == null ? BluetoothClass.Device.Major.UNCATEGORIZED : c.getMajorDeviceClass();
                 boolean builtin = name.equalsIgnoreCase("InnerPrinter");
                 boolean printerLike = builtin || major == BluetoothClass.Device.Major.IMAGING || major == BluetoothClass.Device.Major.UNCATEGORIZED
-                        || name.toLowerCase(Locale.ROOT).matches(".*(print|pos|thermal|receipt|rpp|mtp|bt-?\\d).*");
-                if (!printerLike) continue;
+                        || name.toLowerCase(Locale.ROOT).matches(".*(print|pos|thermal|receipt|rpp|mtp|bt-?\\d|xp-|rongta|tvs|epson|tm-|bixolon|sewoo|zjiang|goojprt|hoin|mpt|ptp|spp).*");
+                // headphones, speakers, phones, watches, fitness bands, toys, PCs and car kits are never receipt printers
+                boolean never = major == BluetoothClass.Device.Major.AUDIO_VIDEO || major == BluetoothClass.Device.Major.PHONE
+                        || major == BluetoothClass.Device.Major.WEARABLE || major == BluetoothClass.Device.Major.HEALTH
+                        || major == BluetoothClass.Device.Major.TOY || major == BluetoothClass.Device.Major.COMPUTER;
+                if (!printerLike && never) continue;
                 JSONObject o = new JSONObject();
                 o.put("address", "bt:" + d.getAddress().toUpperCase(Locale.ROOT));
                 o.put("name", builtin ? "Built-in printer" : (name.isEmpty() ? "Bluetooth printer" : name));
-                o.put("detail", builtin ? "Built into this POS machine" : "Bluetooth, paired with this device");
+                o.put("detail", builtin ? "Built into this POS machine" : printerLike ? "Bluetooth, paired with this device" : "Paired Bluetooth device: choose it only if it is your printer");
                 o.put("builtin", builtin);
-                arr.put(o);
+                if (printerLike) arr.put(o); else others.put(o);
             }
+            for (int i = 0; i < others.length(); i++) arr.put(others.get(i));
         }
         UsbManager um = (UsbManager) ctx.getSystemService(Context.USB_SERVICE);
         if (um != null) for (UsbDevice d : um.getDeviceList().values()) {
@@ -277,11 +297,8 @@ final class PrinterBridge {
         UsbDevice dev = null;
         for (UsbDevice d : um.getDeviceList().values()) if (d.getVendorId() == vid && d.getProductId() == pid) { dev = d; break; }
         if (dev == null) return fail("The USB printer is not plugged in.");
-        if (!um.hasPermission(dev)) {
-            int flags = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
-            Intent i = new Intent(USB_PERMISSION).setPackage(ctx.getPackageName());
-            um.requestPermission(dev, PendingIntent.getBroadcast(ctx, 0, i, flags));
-            return fail("Allow the USB printer on the screen (tap OK), then it prints.");
+        if (!um.hasPermission(dev) && !askUsbPermission(um, dev)) {
+            return fail("The USB printer was not allowed. Print again and tap OK when Android asks (tick \"Always\" so it does not ask again).");
         }
         UsbInterface intf = printerInterface(dev);
         UsbEndpoint outEp = null;
@@ -308,11 +325,92 @@ final class PrinterBridge {
         }
     }
 
+    /**
+     * Shows Android's "Allow quickPOS to access the printer?" and waits for the answer (at most USB_ASK_MS), so the
+     * job that asked prints at once after OK instead of failing. One question at a time.
+     */
+    private boolean askUsbPermission(UsbManager um, UsbDevice dev) throws InterruptedException {
+        synchronized (usbAskLock) {
+            if (um.hasPermission(dev)) return true;
+            CountDownLatch answered = new CountDownLatch(1);
+            boolean[] granted = { false };
+            BroadcastReceiver r = new BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent i) {
+                    if (!USB_PERMISSION.equals(i.getAction())) return;
+                    granted[0] = i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                    answered.countDown();
+                }
+            };
+            IntentFilter f = new IntentFilter(USB_PERMISSION);
+            if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED); else ctx.registerReceiver(r, f);
+            try {
+                int flags = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0; // Android fills in the answer
+                Intent i = new Intent(USB_PERMISSION).setPackage(ctx.getPackageName());
+                um.requestPermission(dev, PendingIntent.getBroadcast(ctx, 0, i, flags));
+                answered.await(USB_ASK_MS, TimeUnit.MILLISECONDS);
+            } finally {
+                try { ctx.unregisterReceiver(r); } catch (IllegalArgumentException ignored) { }
+            }
+            return granted[0] || um.hasPermission(dev);
+        }
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    /**
+     * Makers of receipt printers whose USB side is "vendor specific" instead of the printer class on some models
+     * (cheap 58 mm and 80 mm printers). For these the first interface with a bulk OUT endpoint takes ESC/POS.
+     * Winbond/Nuvoton 0416 (most unbranded printers), Epson 04b8, Star 0519, Bixolon 1504, SNBC 154f, Xprinter 0fe6
+     * and 2d37, Rongta 20d1, Posiflex 0d3a, Citizen 1d90 and 2730, Gainscha 6868. General chip makers (STM, GigaDevice)
+     * are left out on purpose: card machines and other gadgets use them too and must not show up as printers.
+     */
+    private static final Set<Integer> PRINTER_VENDORS = new HashSet<>(Arrays.asList(
+            0x0416, 0x04b8, 0x0519, 0x1504, 0x154f, 0x0fe6, 0x2d37, 0x20d1, 0x0d3a, 0x1d90, 0x2730, 0x6868));
 
     private static UsbInterface printerInterface(UsbDevice d) {
         for (int i = 0; i < d.getInterfaceCount(); i++) if (d.getInterface(i).getInterfaceClass() == UsbConstants.USB_CLASS_PRINTER) return d.getInterface(i);
+        if (!PRINTER_VENDORS.contains(d.getVendorId())) return null;
+        for (int i = 0; i < d.getInterfaceCount(); i++) {
+            UsbInterface intf = d.getInterface(i);
+            if (intf.getInterfaceClass() != UsbConstants.USB_CLASS_VENDOR_SPEC) continue; // never storage, keyboards (scanners) or serial
+            for (int k = 0; k < intf.getEndpointCount(); k++) {
+                UsbEndpoint e = intf.getEndpoint(k);
+                if (e.getType() == UsbConstants.USB_ENDPOINT_XFER_BULK && e.getDirection() == UsbConstants.USB_DIR_OUT) return intf;
+            }
+        }
         return null;
+    }
+
+    /** "on", "off", "not_allowed" (Nearby devices refused) or "none" (no Bluetooth), for the printer setup screen. */
+    static String bluetoothState(Context c) {
+        BluetoothManager m = (BluetoothManager) c.getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter bt = m == null ? null : m.getAdapter();
+        if (bt == null) return "none";
+        if (Build.VERSION.SDK_INT >= 31 && c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return "not_allowed";
+        try { return bt.isEnabled() ? "on" : "off"; } catch (SecurityException e) { return "not_allowed"; }
+    }
+
+    /**
+     * This device's own IPv4 addresses on Wi-Fi or Ethernet (for "Find printers" on the network). Node's own list of
+     * network interfaces can come back empty inside an Android app, so the backend asks here as well.
+     */
+    private JSONObject network() throws Exception {
+        JSONArray arr = new JSONArray();
+        Enumeration<NetworkInterface> all = NetworkInterface.getNetworkInterfaces();
+        if (all != null) for (NetworkInterface n : Collections.list(all)) {
+            try { if (!n.isUp() || n.isLoopback()) continue; } catch (Exception e) { continue; }
+            for (InetAddress a : Collections.list(n.getInetAddresses())) {
+                if (a instanceof Inet4Address && !a.isLoopbackAddress()) {
+                    JSONObject o = new JSONObject();
+                    o.put("name", n.getName());
+                    o.put("address", a.getHostAddress());
+                    arr.put(o);
+                }
+            }
+        }
+        JSONObject res = ok();
+        res.put("addresses", arr);
+        return res;
     }
 
     private BluetoothAdapter adapter() {

@@ -51,6 +51,15 @@ export async function listAndroidPrinters(env: NodeJS.ProcessEnv = process.env):
     .map((p) => ({ address: p.address as string, name: String(p.name ?? 'Printer').slice(0, 60), detail: String(p.detail ?? '').slice(0, 120), builtin: p.builtin === true }));
 }
 
+/** This device's IPv4 addresses as the Android app sees them (for the network printer search). Empty outside the app. */
+export async function androidNetworkAddresses(env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  const cfg = bridgeConfig(env);
+  if (!cfg) return [];
+  const r = await call(cfg, { op: 'network' }, null, 5000);
+  if (r.ok !== true || !Array.isArray(r.addresses)) return []; // an older app without "network"
+  return r.addresses.map((a) => String((a as Record<string, unknown>).address ?? '')).filter((a) => /^\d{1,3}(\.\d{1,3}){3}$/.test(a));
+}
+
 /** Draws receipt lines with Android's fonts (Hindi, rupee sign): one "<widthBytes> <height> <base64>" or "-" line per spec. */
 export async function bridgeRender(cfg: { port: number; token: string }, specs: unknown[]): Promise<string> {
   const payload = Buffer.from(JSON.stringify(specs), 'utf8');
@@ -67,7 +76,7 @@ export class AndroidTransport implements Transport {
     const cfg = bridgeConfig(this.env);
     if (!cfg) throw new Error('This printer works only in the quickPOS app on the phone or tablet it was set up on.');
     if (!ANDROID_ADDRESS.test(p.address ?? '')) throw new Error('Unknown printer address on this device.');
-    const r = await call(cfg, { op: 'print', address: p.address, slow: p.profile === 'slow_buffer' }, bytes, 30_000);
+    const r = await call(cfg, { op: 'print', address: p.address, slow: p.profile === 'slow_buffer' }, bytes, 90_000); // a USB print can wait up to 45 s for the cashier to allow the printer
     if (r.ok !== true) throw new Error(String(r.error ?? 'The printer did not print.'));
   }
 }

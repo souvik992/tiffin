@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- USB printers that open quickPOS when plugged in ("Always" then allows the printer for good, no question per print).
+     Class 7 is the USB printer class; the vendors are the receipt printer makers PrinterBridge.PRINTER_VENDORS accepts
+     (hexadecimal there, decimal here). -->
+<resources>
+    <usb-device class="7" />
+    <usb-device vendor-id="1046" />  <!-- 0416 Winbond/Nuvoton: most unbranded thermal printers -->
+    <usb-device vendor-id="1208" />  <!-- 04b8 Epson -->
+    <usb-device vendor-id="1305" />  <!-- 0519 Star -->
+    <usb-device vendor-id="5380" />  <!-- 1504 Bixolon -->
+    <usb-device vendor-id="5455" />  <!-- 154f SNBC -->
+    <usb-device vendor-id="4070" />  <!-- 0fe6 Xprinter -->
+    <usb-device vendor-id="11575" /> <!-- 2d37 Xprinter -->
+    <usb-device vendor-id="8401" />  <!-- 20d1 Rongta -->
+    <usb-device vendor-id="3386" />  <!-- 0d3a Posiflex -->
+    <usb-device vendor-id="7568" />  <!-- 1d90 Citizen -->
+    <usb-device vendor-id="10032" /> <!-- 2730 Citizen -->
+    <usb-device vendor-id="26728" /> <!-- 6868 Gainscha -->
+</resources>

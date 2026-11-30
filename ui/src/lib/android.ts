@@ -12,6 +12,13 @@ interface PosAndroid {
   forgetBackupFolder(): void;
   installAddon(): void;
   removeAddon(id: string): boolean;
+  /** Android only (not iOS): 'on' | 'off' | 'not_allowed' | 'none'. */
+  bluetoothState?(): string;
+  /** Android only: asks for Nearby devices, to turn Bluetooth on, or opens Bluetooth settings to pair a printer. */
+  openBluetoothSettings?(): void;
+  /** Android only: 'allowed' | 'not_allowed' (Android 17+ blocks the shop network until allowed). */
+  localNetworkState?(): string;
+  allowLocalNetwork?(): void;
 }
 declare global { interface Window { PosAndroid?: PosAndroid; PosIOS?: boolean } }
 
@@ -54,3 +61,26 @@ export function backupCopyStatus(): BackupCopyStatus | null {
   if (!a) return null;
   try { return JSON.parse(a.backupStatus()) as BackupCopyStatus; } catch { return { folder: null, lastCopiedAt: 0, lastError: '' }; }
 }
+
+export type BluetoothState = 'on' | 'off' | 'not_allowed' | 'none';
+/** Bluetooth on this Android device, for the printer setup screen; null outside the Android app (and on iOS). */
+export function bluetoothState(): BluetoothState | null {
+  const a = androidApp();
+  if (!a?.bluetoothState) return null;
+  try { const v = a.bluetoothState(); return v === 'on' || v === 'off' || v === 'not_allowed' || v === 'none' ? v : null; } catch { return null; }
+}
+/** Opens what fixes Bluetooth printing next: the Nearby devices question, Turn on Bluetooth, or Bluetooth settings to pair. */
+export function openBluetoothSettings(): boolean {
+  const a = androidApp();
+  if (!a?.openBluetoothSettings) return false;
+  a.openBluetoothSettings();
+  return true;
+}
+
+/** False when Android 17+ blocks quickPOS from the shop's network (Wi-Fi printers). True elsewhere. */
+export function localNetworkAllowed(): boolean {
+  const a = androidApp();
+  if (!a?.localNetworkState) return true;
+  try { return a.localNetworkState() !== 'not_allowed'; } catch { return true; }
+}
+export function allowLocalNetwork(): void { androidApp()?.allowLocalNetwork?.(); }

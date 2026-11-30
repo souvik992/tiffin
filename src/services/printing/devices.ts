@@ -1,6 +1,7 @@
 import net from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { runPowerShell } from './powershell.ts';
+import { androidNetworkAddresses } from './android.ts';
 import type { PsRunner } from './powershell.ts';
 
 /**
@@ -118,9 +119,25 @@ export async function scanHosts(hosts: string[], port = 9100, timeoutMs = 400, c
   return found.sort((a, b) => ipKey(a) - ipKey(b));
 }
 
-export async function discoverNetworkPrinters(o: { port?: number; ifaces?: ReturnType<typeof networkInterfaces> } = {}) {
+type Ifaces = ReturnType<typeof networkInterfaces>;
+
+/**
+ * The hosts "Find printers" probes: the /24 around this device's private IPv4 addresses. In the Android app Node's
+ * own list can fail or come back empty (Android limits what apps may read about the network), so the addresses the
+ * app reports (PrinterBridge "network") are added; the same network is searched once.
+ */
+export async function networkCandidates(o: { ifaces?: () => Ifaces; env?: NodeJS.ProcessEnv } = {}): Promise<string[]> {
+  let own: Ifaces = {};
+  try { own = (o.ifaces ?? networkInterfaces)(); } catch { /* not allowed here: the app's list below */ }
+  const fromApp = await androidNetworkAddresses(o.env).catch(() => []);
+  const merged: Ifaces = { ...own };
+  if (fromApp.length) merged['android-app'] = fromApp.map((address) => ({ address, netmask: '255.255.255.0', family: 'IPv4' as const, mac: '00:00:00:00:00:00', internal: false, cidr: `${address}/24` }));
+  return candidateHosts(merged);
+}
+
+export async function discoverNetworkPrinters(o: { port?: number; ifaces?: () => Ifaces; env?: NodeJS.ProcessEnv } = {}) {
   const port = o.port ?? 9100;
-  const hosts = candidateHosts(o.ifaces).slice(0, 2048);
+  const hosts = (await networkCandidates(o)).slice(0, 2048);
   const found = await scanHosts(hosts, port);
   return { scanned: hosts.length, port, found: found.map((host) => ({ host, address: `${host}:${port}` })) };
 }

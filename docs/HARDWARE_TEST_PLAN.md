@@ -153,9 +153,16 @@ Earlier: packaged POS 0.2.0 loads the signed add-on and refuses an altered one; 
 | Reports: Download CSV (Download folder) and Print / PDF (Android print screen, Save as PDF) | |
 | Install the ODS add-on from a .tiffinaddon file (Settings > This device > Add-ons), turn on online orders, pair with the hub, receive an order with the app in the background | |
 | Leave the app in the background for an hour, come back: the POS still answers | |
+| USB printer on a phone (Type-C OTG): plug in, Android offers quickPOS, tick Always; the first bill prints after OK without printing again; a second print does not ask | |
+| USB printer whose USB side is not the printer class (unbranded 58 mm, Xprinter, Rongta): listed in Printer setup > USB and prints | |
+| Bluetooth: Printer setup shows "Bluetooth is off" / "not allowed" with a working button; Pair a new printer opens Android's pairing page; a paired printer with an odd name is listed (last) | |
+| Android 17 phone: allow Nearby devices at first start, then Find printers finds a Wi-Fi printer and it prints; refused: the Wi-Fi step shows Allow, which asks again or opens the app's settings | |
+| Phone and tablet: the top bar is below the status bar, the keyboard never covers the field typed in (billing search, opening cash, PIN), portrait and landscape | |
 | Hindi and the rupee sign on the built-in or a Bluetooth printer (the app draws them, op "render" in PrinterBridge) | |
 
 Done on the dev PC (2026-10-17): x86_64 emulator (Android 16 type, 16 KB pages). Node 24 runs; 177/184 backend tests pass (the 2 failures are timing on the slow emulator); the app starts the POS and shows the setup screen.
+
+Done on the dev PC (2026-11-30, POS 0.3.18): Android 17 emulator (API 37). Signed 0.3.18 installed over signed 0.3.14; Nearby devices asked at first start (covers Bluetooth and the local network); Find printers found a network printer on the PC (10.0.2.2:9100) and its test page arrived (before the fix the app could not reach any local address); Pair a new printer opens Connected devices; phone portrait (448 x 920 dp) and tablet landscape (1212 x 716 dp) screens checked, top bar clear of the status bar. USB and Bluetooth printing could not be tried on the emulator (no such hardware there).
 
 ## iPhone and iPad
 

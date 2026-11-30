@@ -42,8 +42,19 @@ on the run's page.
 * **Printers** (`PrinterBridge.java`, backend side `src/services/printing/android.ts`, transport `android`, database step 10):
   * Bluetooth printers paired with the device, and the **built-in printer of Sunmi-type POS machines** (a paired
     device named "InnerPrinter", shown as "Built-in printer"). Needs the Nearby devices permission (asked at start).
-  * USB printers (USB printer class) through Android's USB host API; the first print asks to allow the printer.
-  * LAN (Wi-Fi) printers on port 9100 work as on Windows. The backend reaches the bridge on a loopback port with a token.
+  * USB printers (USB printer class, and vendor-class printers from known makers: `PRINTER_VENDORS`) through Android's
+    USB host API. The first print asks to allow the printer and waits for the answer (45 s), then prints the same job.
+    Plugging a printer in offers quickPOS (`res/xml/usb_printers.xml`); "Always" allows it for good.
+  * Bluetooth: every paired device that could be a printer (printer-like names first; audio, phones, watches left out).
+    Printer setup shows when Bluetooth is off or not allowed, and "Pair a new printer" opens Android's pairing page.
+  * LAN (Wi-Fi) printers on port 9100 work as on Windows. **Android 17+** lets an app reach the local network only with
+    `ACCESS_LOCAL_NETWORK` (part of Nearby devices; asked at start, and from the Wi-Fi printer step if refused); without
+    it every connection to a printer times out. Find printers also searches the addresses the app reports (op "network"),
+    since Node's own interface list can be empty inside an app. The backend reaches the bridge on a loopback port with a token.
+* **Phones and tablets**: Android 15+ draws apps edge to edge; `MainActivity.fitSystemBars` keeps the screens clear of the
+  status bar, navigation bar and keyboard (red strip on phone-width screens, page colour on tablets).
+* **Release**: `npm run release -- --only android` (repository root) builds the signed APKs and uploads the 64-bit and
+  32-bit ones to the portal (Client area > Downloads).
   * Not covered: brands whose printer has no Bluetooth or USB side (PAX, some iMin models need their own SDK).
 * **Downloads** (CSV reports, the menu template) go to the device's Download folder; **Print / PDF** (reports, bill
   copies) opens Android's print screen, which includes Save as PDF. Screens use `ui/src/lib/android.ts`.

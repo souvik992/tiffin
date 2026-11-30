@@ -1,16 +1,18 @@
-// Builds the Windows installers on this PC and uploads them to DinePOS Cloud (fine-dine cloud/hub, roadmap P8-11), which
+// Builds the Windows installers and the Android APKs on this PC and uploads them to DinePOS Cloud (fine-dine cloud/hub, roadmap P8-11), which
 // offers them in the customer portal (Client area > Downloads). CI does not publish installers; they are built here.
 //
-//   npm run release                 build quickPOS + ODS, then upload both
+//   npm run release                 build quickPOS + ODS (Windows) and quickPOS for Android, then upload them all
 //   npm run release -- --no-build   upload the installers already built (the newest version of each)
-//   npm run release -- --only tiffin    (or --only ods)
+//   npm run release -- --only tiffin    (or --only ods, --only android: the 64-bit and 32-bit APKs)
 //   npm run release -- --allow-dirty    build even with uncommitted changes (not recommended)
 //
 // Where to upload: %USERPROFILE%\.dinepos\release.json  {"hubUrl": "https://cloud.example.com", "adminKey": "..."}
 // (or DINEPOS_HUB_URL and DINEPOS_HUB_ADMIN_KEY): the same file fine-dine's `npm run release` uses. Never in the
 // repository: the admin key runs the whole cloud. ODS is signed with %USERPROFILE%\.tiffinpos\addon-signing\private.pem
 // (or POS_ADDON_SIGNING_KEY); without the key it is skipped. Each file is sent with its SHA-256; the cloud keeps it only
-// if the bytes match. Building never installs anything on this PC.
+// if the bytes match. Building never installs anything on this PC. The APKs are signed with
+// %USERPROFILE%\.tiffinpos\android-signing (release.jks + release.properties; without it Android is skipped) and need
+// Android Studio (its JDK, jbr, is used as JAVA_HOME unless JAVA_HOME is set) and the Android SDK.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -32,6 +34,14 @@ const POS_BUILD = [
 ];
 // The ODS installer uses the icon and NSIS that a quickPOS build leaves behind (addons/ods/scripts/installer.mjs)
 const POS_ICON = path.join(repo, 'desktop', 'release', '.icon-ico', 'icon.ico');
+// what CI's Android job does: the screens, the Node runtime and backend into the app, then signed release APKs
+const STUDIO_JBR = 'C:\\Program Files\\Android\\Android Studio\\jbr';
+const ANDROID_BUILD = [
+  { cwd: 'ui', cmd: 'npm', args: ['run', 'build'] },
+  { cwd: '.', cmd: 'node', args: ['android/scripts/prepare.ts'] },
+  { cwd: 'android', cmd: process.platform === 'win32' ? 'gradlew.bat' : './gradlew', args: ['assembleRelease'], env: { JAVA_HOME: process.env.JAVA_HOME || STUDIO_JBR } },
+];
+const APK_DIR = path.join(repo, 'android', 'app', 'build', 'outputs', 'apk', 'release');
 const ITEMS = [
   { id: 'tiffin', name: 'quickPOS', dir: path.join(repo, 'desktop', 'release'), file: /^quickPOS-Setup-(.+)\.exe$/, build: POS_BUILD },
   {
@@ -40,8 +50,18 @@ const ITEMS = [
     before: () => (existsSync(POS_ICON) ? [] : (console.warn('(quickPOS is built first: the ODS installer needs its icon and NSIS)'), POS_BUILD)),
     needs: () => process.env.POS_ADDON_SIGNING_KEY ?? path.join(homedir(), '.tiffinpos', 'addon-signing', 'private.pem'),
   },
-].filter((i) => !only || i.id === only || i.id === `tiffin-${only}`);
-if (!ITEMS.length) fail('--only must be tiffin or ods');
+  // quickPOS for Android, the whole POS on a phone, tablet or POS machine (android/README.md). One build makes every
+  // processor type: 64-bit for most devices, 32-bit for older POS machines such as the Sunmi V2.
+  {
+    id: 'tiffin-android', name: 'quickPOS for Android (64-bit)', dir: APK_DIR, file: /^quickPOS-(\d+\.\d+\.\d+)-arm64-v8a-release\.apk$/,
+    build: ANDROID_BUILD, needs: () => path.join(homedir(), '.tiffinpos', 'android-signing', 'release.properties'),
+  },
+  {
+    id: 'tiffin-android-32', name: 'quickPOS for Android (32-bit)', dir: APK_DIR, file: /^quickPOS-(\d+\.\d+\.\d+)-armeabi-v7a-release\.apk$/,
+    builtWith: 'tiffin-android', needs: () => path.join(homedir(), '.tiffinpos', 'android-signing', 'release.properties'),
+  },
+].filter((i) => !only || [i.id, i.builtWith].some((x) => x === only || x === `tiffin-${only}`));
+if (!ITEMS.length) fail('--only must be tiffin, ods or android');
 
 function fail(msg) { console.error(`\n✖ ${msg}\n`); process.exit(1); }
 
@@ -126,6 +146,7 @@ if (!flag('--no-build')) {
   console.warn(`Building from ${git(['rev-parse', '--abbrev-ref', 'HEAD'])} @ ${git(['rev-parse', '--short', 'HEAD'])}`);
   for (const item of ITEMS) {
     if (item.needs && !existsSync(item.needs())) { console.warn(`\n! ${item.name} skipped: its signing key (${item.needs()}) is not on this PC.`); continue; }
+    if (item.builtWith) { if (built.includes(item.builtWith)) built.push(item.id); continue; } // made by that item's build
     console.warn(`\n=== Building ${item.name}`);
     for (const step of [...(item.before?.() ?? []), ...item.build]) run(step);
     built.push(item.id);

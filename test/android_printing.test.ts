@@ -6,6 +6,7 @@ import { AndroidTransport, listAndroidPrinters, bridgeConfig } from '../src/serv
 import type { PrinterRow } from '../src/services/printing/transports.ts';
 import { createPrinter } from '../src/services/printing/jobs.ts';
 import { listUsbDevices, quickAddPrinter, resetDetectCache } from '../src/services/printing/detect.ts';
+import { networkCandidates } from '../src/services/printing/devices.ts';
 import { makeEnv, rid } from './helpers.ts';
 
 const TOKEN = 'T'.repeat(32);
@@ -24,6 +25,7 @@ async function fakeBridge(o: { fail?: string } = {}) {
         { address: 'usb:0416:5011', name: 'USB receipt printer', detail: 'USB 0416:5011' },
         { address: '../../etc/passwd', name: 'bad' },
       ] }) + '\n'); return; }
+      if (head.op === 'network') { s.end(JSON.stringify({ ok: true, addresses: [{ name: 'wlan0', address: '192.168.1.23' }, { name: 'rmnet0', address: '100.64.3.9' }, { name: 'x', address: 'nonsense' }] }) + '\n'); return; }
       if (head.op === 'print' && buf.length >= Number(head.length)) {
         if (o.fail) { s.end(JSON.stringify({ ok: false, error: o.fail }) + '\n'); return; }
         printed.push({ address: String(head.address), slow: head.slow === true, bytes: buf.subarray(0, Number(head.length)) });
@@ -86,4 +88,16 @@ test('iPhone and iPad printers: Bluetooth LE printers (ble:<id>) go through the 
     const r = await listUsbDevices(env.ctx, { scan, platform: 'ios' });
     assert.deepEqual(r.devices.map((d) => [d.key, d.printerName]), [['android:ble:6E400001-B5A3-F393-E0A9-E50E24DCCA9E', 'BLE 58']]);
   } finally { env.cleanup(); }
+});
+
+test('Android Wi-Fi printers: Find printers also searches the network the app reports (Node may see no interfaces there)', async () => {
+  const b = await fakeBridge();
+  try {
+    const hosts = await networkCandidates({ ifaces: () => { throw new Error('uv_interface_addresses: EACCES'); }, env: b.env });
+    assert.equal(hosts.length, 253, 'the /24 of the Wi-Fi address, without the device itself; mobile data (100.64/10) and junk are ignored');
+    assert.ok(hosts.includes('192.168.1.1') && hosts.includes('192.168.1.254') && !hosts.includes('192.168.1.23'));
+    const both = await networkCandidates({ ifaces: () => ({ eth0: [{ address: '192.168.1.23', netmask: '255.255.255.0', family: 'IPv4', mac: '', internal: false, cidr: null }] }), env: b.env });
+    assert.equal(both.length, 253, 'the same network from Node and from the app is searched once');
+    assert.equal((await networkCandidates({ ifaces: () => ({}), env: {} })).length, 0, 'outside the app: only what Node sees');
+  } finally { await b.close(); }
 });
