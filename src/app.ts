@@ -10,6 +10,7 @@ import { scheduleSalesSync } from './services/salesSync.ts';
 import { applyPendingRestore } from './services/restore.ts';
 import { EMPTY_ADDONS, loadAddons } from './addons/host.ts';
 import { DEFAULT_CLOUD_URL, renew, TRUSTED_KEYS, type LicenceConfig } from './licence/service.ts';
+import { deviceHardwareId } from './licence/device.ts';
 import { hardwareId } from './licence/hardware.ts';
 
 export interface BackendOptions {
@@ -83,7 +84,7 @@ async function boot(o: BackendOptions, wantPort: number, restart: () => void): P
   const stopCloud = o.scheduleBackups === false ? () => {} : scheduleCloudBackups(ctx);
   // bills to the owner's portal (Analytics): quiet until this POS is linked with the cloud (src/services/salesSync.ts)
   const stopSales = o.scheduleBackups === false ? () => {} : scheduleSalesSync(ctx);
-  const licence: LicenceConfig = { enforced: o.licence?.enforced === true, hardwareId: hardwareId(), cloudUrl: o.licence?.cloudUrl ?? DEFAULT_CLOUD_URL, trusted: TRUSTED_KEYS };
+  const licence: LicenceConfig = { enforced: o.licence?.enforced === true, hardwareId: o.licence?.enforced === true ? deviceHardwareId() : hardwareId(), cloudUrl: o.licence?.cloudUrl ?? DEFAULT_CLOUD_URL, trusted: TRUSTED_KEYS };
   // renewals and paid keys from DinePOS Cloud: soon after start, then every hour (quiet when offline or not linked)
   const renewNow = () => void renew(ctx, licence).catch((e) => ctx.logger.warn('licence renewal failed', String(e)));
   const firstRenew = licence.enforced ? setTimeout(renewNow, 30_000) : null;

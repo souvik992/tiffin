@@ -52,6 +52,12 @@ final class PosBackend {
                 env.put("POS_PORT_FILE", portFile.getPath());
                 env.put("POS_APP_VERSION", versionName(ctx));
                 env.put("POS_ADDONS_DIR", AddonInstaller.dir(ctx).getPath()); // add-ons installed from a .tiffinaddon file
+                // The licence (as in the installed Windows and Mac apps): checked in release builds, bound to this
+                // device's ANDROID_ID (stays the same when quickPOS is reinstalled here). Debug builds are never locked.
+                boolean debuggable = (ctx.getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+                env.put("POS_LICENCE", debuggable ? "off" : "on");
+                String androidId = android.provider.Settings.Secure.getString(ctx.getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
+                if (androidId != null) env.put("POS_ANDROID_ID", androidId);
                 synchronized (PosBackend.class) { if (bridge == null) bridge = new PrinterBridge(ctx); }
                 env.put("POS_ANDROID_BRIDGE", bridge.start()); // USB and Bluetooth printers through this app
                 pb.directory(new File(appDir, "app"));

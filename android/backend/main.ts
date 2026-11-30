@@ -10,7 +10,9 @@ async function main() {
   if (!dataDir || !uiDir || !token || !portFile) throw new Error('POS_DATA_DIR, POS_UI_DIR, POS_APP_TOKEN and POS_PORT_FILE must be set by the Android app.');
   delete process.env.POS_APP_TOKEN;
   const secret = randomBytes(32).toString('base64url'); // never leaves this process
-  const backend = await startBackend({ dataDir, port: 0, secret, addonsDir: process.env.POS_ADDONS_DIR || null, posVersion: process.env.POS_APP_VERSION });
+  // the licence: on in release builds (PosBackend.java), bound to the device's ANDROID_ID (src/licence/device.ts)
+  const backend = await startBackend({ dataDir, port: 0, secret, addonsDir: process.env.POS_ADDONS_DIR || null, posVersion: process.env.POS_APP_VERSION,
+    licence: { enforced: process.env.POS_LICENCE === 'on', cloudUrl: process.env.POS_CLOUD_URL || undefined } });
   const front = await startFront({ uiDir, backendPort: backend.port, secret, token });
   writeFileSync(`${portFile}.tmp`, String(front.port));
   renameSync(`${portFile}.tmp`, portFile); // the app reads a complete file or none

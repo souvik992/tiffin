@@ -7,6 +7,10 @@ import { ApiError, LICENCE_EVENT } from '../lib/api.ts';
 import type { LicenceInfo } from '../lib/api.ts';
 import { useSession } from '../lib/session.tsx';
 import { BrandMark } from '../components/BrandMark.tsx';
+import { onAndroid } from '../lib/android.ts';
+
+/** "PC" on Windows and Mac, "device" in the phone and tablet apps (the key is bound to that device). */
+const here = () => (onAndroid() ? 'device' : 'PC');
 
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Please try again.');
@@ -56,7 +60,7 @@ export function LicencePanel({ licence, onChanged }: { licence: LicenceInfo; onC
       <div className={`rounded-xl border p-4 ${bad ? 'border-destructive/40 bg-destructive/5' : 'border-border bg-card'}`}>
         <p className="text-sm font-semibold" role={bad ? 'alert' : 'status'}>{licence.message}</p>
         <p className="mt-1 text-xs text-muted-foreground">
-          This PC: <span className="font-mono font-semibold text-foreground">{licence.hardwareId}</span>
+          This {here()}: <span className="font-mono font-semibold text-foreground">{licence.hardwareId}</span>
           {licence.expiresAt ? <> · ends {date(licence.expiresAt)}</> : null}
           {licence.licensee ? <> · {licence.licensee}</> : null}
           {licence.linked ? <> · renews by itself while online</> : null}
@@ -80,13 +84,13 @@ export function LicencePanel({ licence, onChanged }: { licence: LicenceInfo; onC
 
       <section className="rounded-xl border border-border bg-card p-4">
         <h2 className="flex items-center gap-2 font-semibold"><CreditCard className="h-4 w-4 text-primary" /> Renew</h2>
-        <p className="mt-1 text-xs text-muted-foreground">Choose a plan and pay in your account. Then come back and choose <i>I have a plan: get my licence</i> (or wait: a PC that is online gets it by itself within the hour).</p>
+        <p className="mt-1 text-xs text-muted-foreground">Choose a plan and pay in your account. Then come back and choose <i>I have a plan: get my licence</i> (or wait: a {here()} that is online gets it by itself within the hour).</p>
         <a className="btn-primary mt-3 inline-flex" href={licence.renewUrl} target="_blank" rel="noreferrer">Renew or choose a plan</a>
       </section>
 
       <section className="rounded-xl border border-border bg-card p-4">
         <h2 className="flex items-center gap-2 font-semibold"><KeyRound className="h-4 w-4 text-primary" /> Enter a licence key</h2>
-        <p className="mt-1 text-xs text-muted-foreground">A key we sent you for this PC ({licence.hardwareId}).</p>
+        <p className="mt-1 text-xs text-muted-foreground">A key we sent you for this {here()} ({licence.hardwareId}).</p>
         <textarea className="field mt-3 h-24 w-full font-mono text-xs" placeholder="Paste the licence key" aria-label="Licence key" value={key} onChange={(e) => setKey(e.target.value)} />
         <button className="btn-ghost mt-2" disabled={busy !== ''} onClick={() => void install()}>{busy === 'key' ? 'Checking…' : 'Install key'}</button>
       </section>
@@ -103,7 +107,7 @@ export function LicenceLock({ licence, onChanged }: { licence: LicenceInfo; onCh
           <BrandMark className="h-12 w-12 shrink-0" />
           <div>
             <h1 className="flex items-center gap-2 font-display text-3xl"><ShieldAlert className="h-6 w-6 text-destructive" /> Licence needed</h1>
-            <p className="text-sm text-muted-foreground">quickPOS is locked until this PC has a licence. Your bills and data are safe.</p>
+            <p className="text-sm text-muted-foreground">quickPOS is locked until this {here()} has a licence. Your bills and data are safe.</p>
           </div>
         </div>
         <LicencePanel licence={licence} onChanged={onChanged} />

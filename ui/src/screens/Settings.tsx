@@ -60,7 +60,7 @@ export function Settings() {
     ['printers', 'Printer setup', PrinterIcon, 'USB, Wi-Fi and Bluetooth printers, tests'],
     ...addonSections.map((s) => [s.key, s.label, s.icon, s.hint] as [Section, string, ComponentType<{ className?: string }>, string]),
     ...(user?.role === 'owner' ? [['backups', 'Backups', DatabaseBackup, 'USB drive and online copies, restore'] as [Section, string, ComponentType<{ className?: string }>, string]] : []),
-    ...(user?.role === 'owner' ? [['licence', 'Licence', KeyRound, 'Trial, plan, licence key for this PC'] as [Section, string, ComponentType<{ className?: string }>, string]] : []),
+    ...(user?.role === 'owner' ? [['licence', 'Licence', KeyRound, onAndroid() ? 'Trial, plan, licence key for this device' : 'Trial, plan, licence key for this PC'] as [Section, string, ComponentType<{ className?: string }>, string]] : []),
     ...(onAndroid() ? [['device', 'This device', Smartphone, 'Add-ons'] as [Section, string, ComponentType<{ className?: string }>, string]] : []),
     ...(!onAndroid() && onDesktop() && user?.role === 'owner' ? [['device', 'Add-ons', PackagePlus, 'Online orders, payment machines'] as [Section, string, ComponentType<{ className?: string }>, string]] : []),
   ];

@@ -158,6 +158,7 @@ Earlier: packaged POS 0.2.0 loads the signed add-on and refuses an altered one; 
 | Bluetooth: Printer setup shows "Bluetooth is off" / "not allowed" with a working button; Pair a new printer opens Android's pairing page; a paired printer with an odd name is listed (last) | |
 | Android 17 phone: allow Nearby devices at first start, then Find printers finds a Wi-Fi printer and it prints; refused: the Wi-Fi step shows Allow, which asks again or opens the app's settings | |
 | Phone and tablet: the top bar is below the status bar, the keyboard never covers the field typed in (billing search, opening cash, PIN), portrait and landscape | |
+| Licence: a fresh install shows Licence needed with this device's id; Start 30-day free trial with a portal account unlocks it; uninstall and reinstall: the same device id, the trial is not offered again; updating a device that already had bills from 0.3.18: 30 days to activate | |
 | Hindi and the rupee sign on the built-in or a Bluetooth printer (the app draws them, op "render" in PrinterBridge) | |
 
 Done on the dev PC (2026-10-17): x86_64 emulator (Android 16 type, 16 KB pages). Node 24 runs; 177/184 backend tests pass (the 2 failures are timing on the slow emulator); the app starts the POS and shows the setup screen.

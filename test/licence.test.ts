@@ -231,3 +231,46 @@ test('licence: the Free plan (key feature plan:free) refuses what the paid plans
     } finally { await api.close(); }
   }
 });
+
+test('licence: an Android device is identified by its Android id (each phone or tablet has its own key)', async () => {
+  const { deviceHardwareId } = await import('../src/licence/device.ts');
+  const { HARDWARE_ID_PATTERN, hardwareId } = await import('../src/licence/hardware.ts');
+  const a = deviceHardwareId('android', { POS_ANDROID_ID: '9f2c41ab0d7e33c1' });
+  const b = deviceHardwareId('android', { POS_ANDROID_ID: '0d7e33c19f2c41ab' });
+  assert.match(a, HARDWARE_ID_PATTERN);
+  assert.notEqual(a, b, 'two devices, two ids');
+  assert.equal(deviceHardwareId('android', { POS_ANDROID_ID: '9F2C41AB0D7E33C1' }), a, 'the same device always gets the same id');
+  assert.throws(() => deviceHardwareId('android', {}), /device id/, 'never a shared id ("localhost") that one key would unlock on every phone');
+  assert.throws(() => deviceHardwareId('android', { POS_ANDROID_ID: 'localhost' }), /device id/);
+  assert.equal(deviceHardwareId('win32', { POS_ANDROID_ID: '9f2c41ab0d7e33c1' }), hardwareId(), 'Windows and Mac keep their own id');
+});
+
+test('licence: an app that billed while licences were not checked (Android before 0.3.19) gets its 30 days to activate when checks start', async () => {
+  const env = makeEnv({ seed: true });
+  const base = { hardwareId: HW, cloudUrl: 'https://cloud.test', trusted };
+  try {
+    // the old app asked about the licence before the first bill (no checks then): no 30 days were noted
+    const off = createServer(env.ctx, { licence: { ...base, enforced: false } });
+    const offBase = `http://127.0.0.1:${await listen(off, 0)}`;
+    assert.equal(((await (await fetch(`${offBase}/api/licence`)).json()) as any).state, 'off');
+    await new Promise<void>((r) => { off.close(() => r()); off.closeAllConnections(); });
+    startShift(env); quickBill(env, [['Cheese Burger']]);
+    // the update turns checks on: the shop keeps billing for 30 days, then the lock screen
+    const on = createServer(env.ctx, { licence: { ...base, enforced: true } });
+    const onBase = `http://127.0.0.1:${await listen(on, 0)}`;
+    try {
+      const lic = (await (await fetch(`${onBase}/api/licence`)).json()) as any;
+      assert.deepEqual([lic.usable, lic.state, lic.daysLeft], [true, 'activate', 30]);
+    } finally { await new Promise<void>((r) => { on.close(() => r()); on.closeAllConnections(); }); }
+    env.clock.advance(31 * DAY);
+    const later = createServer(env.ctx, { licence: { ...base, enforced: true } });
+    const laterBase = `http://127.0.0.1:${await listen(later, 0)}`;
+    try {
+      const lic = (await (await fetch(`${laterBase}/api/licence`)).json()) as any;
+      assert.deepEqual([lic.usable, lic.state], [false, 'none'], 'the 30 days are given once, not again at every start');
+    } finally { await new Promise<void>((r) => { later.close(() => r()); later.closeAllConnections(); }); }
+  } finally { env.cleanup(); }
+  // a fresh install without bills is locked at once
+  const fresh = await start({ bills: 0 });
+  try { assert.deepEqual([(await fresh.call('GET', '/api/licence')).json.usable], [false]); } finally { await fresh.close(); }
+});

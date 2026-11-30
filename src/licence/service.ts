@@ -86,6 +86,12 @@ export function licenceInfo(ctx: Ctx, cfg: LicenceConfig): LicenceInfo {
   const empty = { trial: false, plan: 'full' as Plan, licensee: null, expiresAt: null, daysLeft: null, graceEndsAt: null };
   if (!cfg.enforced) return { ...base, ...empty, usable: true, state: 'off', message: 'Licences are not checked in this development run.' };
   const t = now(ctx);
+  // Bills but never a key and no 30 days noted: they were made while licences were not checked (the Android app before
+  // 0.3.19 noted its licence row before the first bill). Such a shop gets its 30 days to activate now, once.
+  if (r.key_text === null && r.grace_until === null && ctx.db.prepare('SELECT 1 FROM invoice LIMIT 1').get()) {
+    ctx.db.prepare('UPDATE licence SET grace_until = ? WHERE id = 1 AND grace_until IS NULL').run(t + INSTALL_GRACE_DAYS * DAY);
+    return licenceInfo(ctx, cfg);
+  }
   const v = r.key_text ? verify(cfg, r.key_text) : null;
   const s = licenceStatus(v, new Date(t));
   const info: LicenceInfo = {

@@ -85,7 +85,13 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "PosAndroid"); // only the POS's own pages load in this window
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-                return !isOwn(r.getUrl()); // only the POS itself, nothing from the internet
+                Uri u = r.getUrl();
+                if (isOwn(u)) return false; // only the POS itself loads in this window
+                // links out (the portal: Renew, plans, the account) open in the phone's browser, never in this window
+                if (u != null && "https".equals(u.getScheme())) {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE)); } catch (Exception e) { toast("No browser on this device to open " + u.getHost()); }
+                }
+                return true;
             }
             @Override public void onPageFinished(WebView v, String url) { if (isOwn(Uri.parse(url))) { v.setVisibility(View.VISIBLE); status.setVisibility(View.GONE); } }
             @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { recreate(); return true; }

@@ -51,6 +51,9 @@ on the run's page.
     `ACCESS_LOCAL_NETWORK` (part of Nearby devices; asked at start, and from the Wi-Fi printer step if refused); without
     it every connection to a printer times out. Find printers also searches the addresses the app reports (op "network"),
     since Node's own interface list can be empty inside an app. The backend reaches the bridge on a loopback port with a token.
+* **Licence**: release builds are locked until the device has a licence, as in the Windows and Mac apps (30-day trial
+  with the portal account, a plan, or a pasted key). The key is bound to the device's ANDROID_ID (`PosBackend.java` passes
+  it as `POS_ANDROID_ID`, `src/licence/device.ts`); debug builds are never locked. Links to the portal open in the browser.
 * **Phones and tablets**: Android 15+ draws apps edge to edge; `MainActivity.fitSystemBars` keeps the screens clear of the
   status bar, navigation bar and keyboard (red strip on phone-width screens, page colour on tablets).
 * **Release**: `npm run release -- --only android` (repository root) builds the signed APKs and uploads the 64-bit and
