@@ -1,8 +1,9 @@
 // P8-10: the licence. A lock screen when quickPOS has no usable licence (nothing else is reachable), a banner in its
-// last days, and Settings > Licence. Three ways in: sign in with the portal account (30-day trial, or the key the
-// account already has for this PC), Renew (the portal's plans page in the browser), or paste a licence key.
+// last days, and Settings > Licence. Three ways in: sign in with the portal account (30-day trial with every feature,
+// the key the account already has for this PC, or "Request free licence": a ticket the PosiNext team approves, 2026-11-30),
+// Renew (the portal's plans page in the browser), or paste a licence key.
 import { useCallback, useEffect, useState } from 'react';
-import { CreditCard, KeyRound, LogIn, ShieldAlert } from 'lucide-react';
+import { CreditCard, Gift, KeyRound, LogIn, ShieldAlert } from 'lucide-react';
 import { ApiError, LICENCE_EVENT } from '../lib/api.ts';
 import type { LicenceInfo } from '../lib/api.ts';
 import { useSession } from '../lib/session.tsx';
@@ -36,7 +37,7 @@ export function LicencePanel({ licence, onChanged }: { licence: LicenceInfo; onC
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [key, setKey] = useState('');
-  const [busy, setBusy] = useState<'' | 'trial' | 'signin' | 'key'>('');
+  const [busy, setBusy] = useState<'' | 'trial' | 'signin' | 'key' | 'free'>('');
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
 
@@ -46,6 +47,18 @@ export function LicencePanel({ licence, onChanged }: { licence: LicenceInfo; onC
     try {
       const l = await api.activateLicence({ mode, email: email.trim(), password });
       setPassword(''); setDone(l.message); onChanged(l);
+    } catch (e) { setError(errorText(e)); } finally { setBusy(''); }
+  };
+  const requestFree = async () => {
+    if (!email.trim() || !password) { setError('Enter the email and password of your account.'); return; }
+    setBusy('free'); setError(''); setDone('');
+    try {
+      const r = await api.requestFreeLicence({ email: email.trim(), password });
+      const num = r.ticket ? ` (ticket #${r.ticket})` : '';
+      setPassword('');
+      setDone(r.again
+        ? `Your request is already with the PosiNext team${num}. We email you when it is approved.`
+        : `Request sent${num}. We email you when it is approved. Then choose “I have a plan: get my licence” (or wait: a ${here()} that is online gets it by itself within the hour).`);
     } catch (e) { setError(errorText(e)); } finally { setBusy(''); }
   };
   const install = async () => {
@@ -71,7 +84,7 @@ export function LicencePanel({ licence, onChanged }: { licence: LicenceInfo; onC
 
       <section className="rounded-xl border border-border bg-card p-4">
         <h2 className="flex items-center gap-2 font-semibold"><LogIn className="h-4 w-4 text-primary" /> Sign in with your account</h2>
-        <p className="mt-1 text-xs text-muted-foreground">The account you made at <a href={licence.portalUrl} target="_blank" rel="noreferrer" className="font-semibold text-primary">{licence.portalUrl.replace(/^https:\/\//, '')}</a>. No account yet? Create one there first.</p>
+        <p className="mt-1 text-xs text-muted-foreground">The account you made at <a href={licence.portalUrl} target="_blank" rel="noreferrer" className="font-semibold text-primary">{licence.portalUrl.replace(/^https:\/\//, '')}</a>. No account yet? Create one there first. The trial has every feature; after it, request the free licence (one billing {here()}).</p>
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <input className="field w-full" type="email" autoComplete="email" placeholder="Email" aria-label="Account email" value={email} onChange={(e) => setEmail(e.target.value)} />
           <input className="field w-full" type="password" autoComplete="current-password" placeholder="Password" aria-label="Account password" value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -79,6 +92,7 @@ export function LicencePanel({ licence, onChanged }: { licence: LicenceInfo; onC
         <div className="mt-3 flex flex-wrap gap-2">
           <button className="btn-primary" disabled={busy !== ''} onClick={() => void activate('trial')}>{busy === 'trial' ? 'Starting…' : 'Start 30-day free trial'}</button>
           <button className="btn-ghost" disabled={busy !== ''} onClick={() => void activate('signin')}>{busy === 'signin' ? 'Signing in…' : 'I have a plan: get my licence'}</button>
+          <button className="btn-ghost inline-flex items-center gap-1.5" disabled={busy !== ''} onClick={() => void requestFree()}><Gift className="h-4 w-4" /> {busy === 'free' ? 'Sending…' : 'Request free licence'}</button>
         </div>
       </section>
 

@@ -274,3 +274,24 @@ test('licence: an app that billed while licences were not checked (Android befor
   const fresh = await start({ bills: 0 });
   try { assert.deepEqual([(await fresh.call('GET', '/api/licence')).json.usable], [false]); } finally { await fresh.close(); }
 });
+
+test('licence: "Request free licence" sends the account, this PC and the product to the cloud; the ticket number comes back; nothing installed', async () => {
+  const cloud = fakeCloud(makeEnv());
+  const api = await start({ cloud: cloud.f });
+  try {
+    cloud.st.answer = { status: 200, json: { ticket: 1042, status: 'pending', again: false } };
+    const r = await api.call('POST', '/api/licence/free-request', { body: { email: 'owner@chaipoint.in', password: 'secret-123' } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual(r.json, { ticket: 1042, again: false });
+    const sent = cloud.st.calls.at(-1)!;
+    assert.equal(sent.url, 'https://cloud.test/v1/free-licence/request');
+    assert.deepEqual([sent.body.email, sent.body.hardwareId, sent.body.product], ['owner@chaipoint.in', HW, 'tiffin_qsr']);
+    assert.equal((await api.call('GET', '/api/licence')).json.usable, false, 'nothing installed: still locked');
+    // the password is passed through only
+    assert.doesNotMatch(JSON.stringify(api.env.ctx.db.prepare('SELECT * FROM audit_log').all()), /secret-123/);
+    // the cloud's refusal is shown as it says
+    cloud.st.answer = { status: 409, json: { error: { code: 'ALREADY_LICENSED', message: 'This PC already has a quickPOS licence.' } } };
+    const no = await api.call('POST', '/api/licence/free-request', { body: { email: 'a@b.in', password: 'x' } });
+    assert.deepEqual([no.status, no.json.error.code, no.json.error.message], [400, 'ALREADY_LICENSED', 'This PC already has a quickPOS licence.']);
+  } finally { await api.close(); }
+});

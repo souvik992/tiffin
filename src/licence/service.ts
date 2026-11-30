@@ -160,6 +160,32 @@ export async function activate(ctx: Ctx, cfg: LicenceConfig, input: { mode: 'tri
   return { ...info, linked: Boolean(j.deviceKey || r.device_key) };
 }
 
+/**
+ * "Request free licence" (2026-11-30): asks PosiNext Cloud for the Free plan for this PC. The cloud opens a support
+ * ticket and the PosiNext team approves or declines it; nothing is installed now. Once approved, a linked PC gets the
+ * Free key at its next renewal, and "I have a plan: get my licence" installs it at once. The password is passed through only.
+ */
+export async function requestFree(ctx: Ctx, cfg: LicenceConfig, input: { email: string; password: string; outletName?: string | null }, userId: string | null): Promise<{ ticket: number | null; again: boolean }> {
+  const r = row(ctx);
+  const cloud = (r.cloud_url ?? cfg.cloudUrl).replace(/\/+$/, '');
+  const outlet = ctx.db.prepare('SELECT name FROM outlet LIMIT 1').get() as { name: string } | undefined;
+  let res: Response;
+  try {
+    res = await (cfg.fetch ?? fetch)(`${cloud}/v1/free-licence/request`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: input.email, password: input.password, hardwareId: cfg.hardwareId, outletName: input.outletName || outlet?.name || 'quickPOS outlet', product: PRODUCT }),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw new AppError('CLOUD_UNREACHABLE', 'The licence server could not be reached. Connect this PC to the internet and try again.', 503);
+  }
+  const j = (await res.json().catch(() => null)) as (CloudAnswer & { ticket?: number | null; again?: boolean }) | null;
+  if (!res.ok || !j) throw new AppError(j?.error?.code ?? 'CLOUD_ERROR', j?.error?.message ?? 'The licence server could not send the request. Please try again.', res.status >= 400 && res.status < 500 ? 400 : 502);
+  audit(ctx, userId, 'licence.free_request', 'licence', '1', { email: input.email.trim().toLowerCase(), ticket: j.ticket ?? null });
+  return { ticket: j.ticket ?? null, again: j.again === true };
+}
+
 /** Asks DinePOS Cloud for a newer key (a renewal or a paid plan). Quiet when offline or not linked. */
 export async function renew(ctx: Ctx, cfg: LicenceConfig): Promise<boolean> {
   const r = row(ctx);

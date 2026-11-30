@@ -250,6 +250,7 @@ export function createApi(o: ApiOptions) {
     licence: () => get<LicenceInfo>('/licence'),
     activateLicence: (input: { mode: 'trial' | 'signin'; email: string; password: string; outletName?: string | null }) => request<LicenceInfo>('POST', '/licence/activate', input),
     installLicence: (key: string) => request<LicenceInfo>('POST', '/licence/install', { key }),
+    requestFreeLicence: (input: { email: string; password: string }) => request<{ ticket: number | null; again: boolean }>('POST', '/licence/free-request', input),
     // catalog
     catalog: () => get<Catalog>('/catalog'),
     createItem: (input: ItemInput, key?: string) => change<Item>('POST', '/items', input, key),

@@ -46,7 +46,7 @@ import { arr, bool, discount, int, nullable, obj, oneOf, opt, override, payment,
 import { createCoupon, listCoupons, updateCoupon } from '../services/coupons.ts';
 import type { V } from './validate.ts';
 import { planRequired, type PaidFeature } from '../licence/plan.ts';
-import { activate, installKey, licenceInfo, DEFAULT_CLOUD_URL, TRUSTED_KEYS, type LicenceConfig, type LicenceInfo } from '../licence/service.ts';
+import { activate, installKey, requestFree, licenceInfo, DEFAULT_CLOUD_URL, TRUSTED_KEYS, type LicenceConfig, type LicenceInfo } from '../licence/service.ts';
 import { hardwareId } from '../licence/hardware.ts';
 
 interface RC {
@@ -109,6 +109,12 @@ export function buildRoutes(opts: { queue?: PrintQueue | null; addons?: LoadedAd
     const b = body(c, obj({ mode: oneOf('trial', 'signin'), email: str({ min: 3, max: 254 }), password: str({ min: 1, max: 200 }), outletName: opt(nullable(str({ max: 80 }))) }));
     const userId = licenceActor(c);
     try { return await activate(c.ctx, gate.cfg, b, userId); } finally { gate.changed(); }
+  });
+  // "Request free licence": a ticket at PosiNext Cloud; the Free key comes once the team approves it
+  add('POST', '/api/licence/free-request', { auth: false, idem: false, unlicensed: true }, async (c) => {
+    const b = body(c, obj({ email: str({ min: 3, max: 254 }), password: str({ min: 1, max: 200 }), outletName: opt(nullable(str({ max: 80 }))) }));
+    const userId = licenceActor(c);
+    return requestFree(c.ctx, gate.cfg, b, userId);
   });
   add('POST', '/api/licence/install', { auth: false, idem: false, unlicensed: true }, (c) => {
     const b = body(c, obj({ key: str({ min: 20, max: 4000 }) }));
