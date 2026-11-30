@@ -71,3 +71,25 @@ export function saveOnlineConfig(host: HostApi, actor: Actor, requestId: string,
     return after;
   });
 }
+
+/**
+ * ODS selling switches: one sales channel on or off, from the ODS screen (Swiggy busy, website paused...). A cashier may,
+ * as they may mark dishes sold out. The hub follows: app and website stop taking orders on that channel; on Swiggy and
+ * Zomato the store goes off on that platform only. The last channel cannot go off here: switch online orders off in
+ * Settings instead.
+ */
+export function setChannelSelling(host: HostApi, actor: Actor, requestId: string, channel: Channel, on: boolean): OnlineConfig {
+  const { AppError } = host;
+  return host.runCommand(host.ctx, requestId, 'online.channel', actor, () => {
+    host.assertPerm(actor, 'catalog.availability');
+    if (!(CHANNELS as readonly string[]).includes(channel)) throw new AppError('VALIDATION', 'Choose app, website, Swiggy or Zomato.');
+    if (!bool(on)) throw new AppError('VALIDATION', 'A sales channel is on or off.');
+    const before = readOnlineConfig(host);
+    if (!before.enabled) throw new AppError('ONLINE_OFF', 'Online orders are off. Switch them on in Settings > Online orders first.', 409);
+    const channels = { ...before.channels, [channel]: on };
+    if (!CHANNELS.some((c) => channels[c])) throw new AppError('LAST_CHANNEL', 'Keep at least one channel selling. To stop all online orders, switch online orders off in Settings > Online orders.', 409);
+    host.setSetting(CHANNELS_KEY, JSON.stringify(channels));
+    host.audit(host.ctx, actor.userId, 'online.channel', 'settings', CHANNELS_KEY, { channel, on });
+    return readOnlineConfig(host);
+  });
+}

@@ -2,8 +2,8 @@ import type { HostApi } from '../../../src/addons/host.ts';
 import type { OrderState } from '../../../contract/src/order.ts';
 import { REJECT_REASONS } from '../../../contract/src/types.ts';
 import type { PlatformAction, RejectReason } from '../../../contract/src/types.ts';
-import { readOnlineConfig, saveOnlineConfig } from './onlineConfig.ts';
-import type { OnlineInput } from './onlineConfig.ts';
+import { readOnlineConfig, saveOnlineConfig, setChannelSelling } from './onlineConfig.ts';
+import type { Channel, OnlineInput } from './onlineConfig.ts';
 import { readServiceability, saveServiceability } from './serviceability.ts';
 import { makeMaps, mapAttribution } from './maps.ts';
 import { makePlaces } from './places.ts';
@@ -32,6 +32,13 @@ export function register(host: HostApi, opts: { fetcher?: Fetcher; connector?: C
     const open = (c.body as { enabled?: unknown } | null)?.enabled === false ? conn.orders().filter((o) => OPEN_STATES.includes(o.state)) : [];
     if (open.length && readOnlineConfig(host).enabled) throw new host.AppError('ONLINE_ORDERS_OPEN', `${open.length} online order${open.length > 1 ? 's are' : ' is'} still open (${open.slice(0, 5).map((o) => o.number).join(', ')}). Finish or reject ${open.length > 1 ? 'them' : 'it'} on the ODS first.`, 409);
     const r = saveOnlineConfig(host, c.actor, c.requestId, c.body as OnlineInput); conn.refresh(); return r;
+  });
+  // ODS: selling on one channel switched on or off (cashiers too); the hub gets it with the menu
+  host.route('PUT', '/channels/:channel', {}, (c) => {
+    const b = c.body as { on?: unknown } | null;
+    const r = setChannelSelling(host, c.actor, c.requestId, c.params.channel as Channel, b?.on as boolean);
+    conn.refresh();
+    return r;
   });
   host.route('GET', '/serviceability', {}, (c) => { host.assertPerm(c.actor, 'printer.manage'); return { ...readServiceability(host), feeTaxGroupId: readFeeTaxGroup(host), maps: mapAttribution() }; });
   host.route('PUT', '/serviceability', {}, (c) => {
