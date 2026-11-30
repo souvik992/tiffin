@@ -18,7 +18,9 @@ APK
 * One APK per processor type: `arm64-v8a` (most POS machines), `armeabi-v7a` (older 32-bit ones such as Sunmi V2),
   `x86_64` (emulator). About 33-38 MB each.
 * Node and its libraries are pinned with SHA-256 in `node-runtime.json` (`node android/scripts/prepare.ts --lock`
-  refreshes it; review the diff before committing).
+  refreshes it; review the diff before committing). Termux deletes old versions, so we keep our own copy of the pinned
+  packages in the GitHub release `android-runtime` (not an app release); builds fall back to it when Termux answers 404.
+  After every `--lock` and a normal prepare, run `node android/scripts/prepare.ts --mirror` (needs `gh`) to upload the new pins.
 
 ## Build
 

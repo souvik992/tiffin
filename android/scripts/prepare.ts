@@ -3,6 +3,8 @@
 //     renamed to lib*.so and placed in app/src/main/jniLibs/<abi>/ (the only place Android lets an app run programs from).
 //  2. The POS backend (src, contract, templates, android/backend) and the built UI (ui/dist) into app/src/main/assets/pos.
 // `--lock` refreshes android/node-runtime.json from the current Termux index (then review and commit it).
+// `--mirror` uploads the pinned packages to our own copy (a GitHub release), used when Termux has removed them:
+// run it after every `--lock` (and a normal prepare), so CI can still build that pin later.
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
@@ -23,6 +25,30 @@ interface Pkg { name: string; version: string; filename: string; sha256: string 
 interface Lock { repo: string; abis: Record<string, Pkg[]> }
 
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+
+// Our copy of the pinned packages: a GitHub release of this repository (file names without ':', as in android/.cache)
+const MIRROR_REPO = 'souvik992/tiffin', MIRROR_TAG = 'android-runtime';
+const MIRROR = `https://github.com/${MIRROR_REPO}/releases/download/${MIRROR_TAG}`;
+const mirrorName = (p: Pkg) => basename(p.filename).replace(/:/g, '_');
+
+/** Uploads every pinned package that our copy does not have yet (from android/.cache, checksums checked). Needs `gh`. */
+function mirror(l: Lock) {
+  const gh = (args: string[]) => execFileSync('gh', args, { cwd: ROOT, encoding: 'utf8' });
+  try { gh(['release', 'view', MIRROR_TAG, '-R', MIRROR_REPO]); } catch {
+    gh(['release', 'create', MIRROR_TAG, '-R', MIRROR_REPO, '--title', 'Android Node runtime (pinned Termux packages)', '--notes',
+      'Copies of the Termux packages pinned in android/node-runtime.json, for builds after Termux removed them. Not an app release.', '--latest=false']);
+  }
+  const have = new Set(JSON.parse(gh(['release', 'view', MIRROR_TAG, '-R', MIRROR_REPO, '--json', 'assets'])).assets.map((a: { name: string }) => a.name));
+  const files = new Map<string, string>();
+  for (const [abi, pkgs] of Object.entries(l.abis)) for (const p of pkgs) {
+    const name = mirrorName(p), file = join(CACHE, abi, name);
+    if (have.has(name) || files.has(name)) continue;
+    if (!existsSync(file) || sha256(readFileSync(file)) !== p.sha256) throw new Error(`${abi} ${name}: not in android/.cache with the pinned checksum (run a normal prepare first)`);
+    files.set(name, file);
+  }
+  if (files.size) gh(['release', 'upload', MIRROR_TAG, '-R', MIRROR_REPO, ...files.values()]);
+  console.log(`our copy: ${files.size} uploaded, ${have.size} already there`);
+}
 
 async function lock() {
   const out: Lock = { repo: REPO, abis: {} };
@@ -67,8 +93,13 @@ async function runtime(abi: string, pkgs: Pkg[], repo: string) {
   for (const p of pkgs) {
     const file = join(dir, basename(p.filename).replace(/:/g, '_'));
     if (!existsSync(file) || sha256(readFileSync(file)) !== p.sha256) {
-      const r = await fetch(`${repo}/${p.filename}`);
-      if (!r.ok) throw new Error(`${p.name}: HTTP ${r.status}`);
+      // Termux removes old versions from its pool, so our own copy (see `--mirror`) is the fallback; the checksum below decides either way
+      let r = await fetch(`${repo}/${p.filename}`);
+      if (!r.ok) {
+        const t = await fetch(`${MIRROR}/${mirrorName(p)}`);
+        if (!t.ok) throw new Error(`${p.name} ${p.version}: HTTP ${r.status} from Termux and ${t.status} from our copy (run --mirror on a PC that has it in android/.cache)`);
+        r = t;
+      }
       writeFileSync(file, Buffer.from(await r.arrayBuffer()));
     }
     const deb = readFileSync(file);
@@ -129,6 +160,7 @@ async function main() {
   if (process.argv.includes('--lock')) return lock();
   if (!existsSync(LOCK)) throw new Error('android/node-runtime.json is missing: run with --lock first');
   const l = JSON.parse(readFileSync(LOCK, 'utf8')) as Lock;
+  if (process.argv.includes('--mirror')) return mirror(l);
   const only = process.argv.find((a) => a.startsWith('--abi='))?.slice(6);
   console.log('Node runtime:');
   for (const [abi, pkgs] of Object.entries(l.abis)) if (!only || only.split(',').includes(abi)) await runtime(abi, pkgs, l.repo);

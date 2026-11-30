@@ -259,6 +259,7 @@ Order follows the project plan in `CLAUDE.md`.
 - [x] Android 15+ edge to edge (POS 0.3.18): screens kept clear of the status bar, navigation bar and keyboard; the strip behind the status bar is red on phone-width screens, page colour on tablets. Checked on the emulator, phone and tablet sizes
 - [x] `npm run release -- --only android` builds the signed APKs and uploads the 64-bit and 32-bit ones to the portal
 - [x] Android runtime pins refreshed 2026-11-20 (Termux dropped Node 24.22.2): Node 24.22.3, ICU 79.1; the APK starts and shows shop setup on the emulator (portrait phone layout checked)
+- [x] Android builds no longer break when Termux removes a pinned package (2026-11-30, it dropped libsqlite 3.54.1-1 and CI failed): our copy of the pinned packages is the GitHub release `android-runtime`, used on a 404 (checksums still checked); `prepare.ts --mirror` uploads new pins. Tested with an empty download folder: same files as in the 0.3.19 APKs
 - [ ] Android: printers that need a vendor SDK (PAX, some iMin)
 - [ ] Android: printing on a real Bluetooth / USB / Sunmi built-in printer, and the backup copy to a real USB stick (emulator: the print reached the app's printer service, which answered correctly; folder picker needs a person)
 - [ ] Android: tried on a real POS machine (speed, printer, power cut during a bill)
