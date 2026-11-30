@@ -36,10 +36,11 @@ const POS_BUILD = [
 const POS_ICON = path.join(repo, 'desktop', 'release', '.icon-ico', 'icon.ico');
 // what CI's Android job does: the screens, the Node runtime and backend into the app, then signed release APKs
 const STUDIO_JBR = 'C:\\Program Files\\Android\\Android Studio\\jbr';
+// gradlew by its path: cmd may not look in the current folder
 const ANDROID_BUILD = [
   { cwd: 'ui', cmd: 'npm', args: ['run', 'build'] },
   { cwd: '.', cmd: 'node', args: ['android/scripts/prepare.ts'] },
-  { cwd: 'android', cmd: process.platform === 'win32' ? 'gradlew.bat' : './gradlew', args: ['assembleRelease'], env: { JAVA_HOME: process.env.JAVA_HOME || STUDIO_JBR } },
+  { cwd: 'android', cmd: process.platform === 'win32' ? '.\\gradlew.bat' : './gradlew', args: ['assembleRelease'], env: { JAVA_HOME: process.env.JAVA_HOME || STUDIO_JBR } },
 ];
 const APK_DIR = path.join(repo, 'android', 'app', 'build', 'outputs', 'apk', 'release');
 const ITEMS = [
