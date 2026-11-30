@@ -1,6 +1,6 @@
 # Project: quickPOS (formerly Tiffin POS), an offline-first QSR billing system for India (Windows desktop)
 
-The visible name is quickPOS (0.3.19, PosiNext mark as icon); internal names (TiffinPOS folders, TiffinPOS.exe, app id, packages) stay on purpose, see docs/DECISIONS.md.
+The visible name is quickPOS (0.3.20, PosiNext mark as icon); internal names (TiffinPOS folders, TiffinPOS.exe, app id, packages) stay on purpose, see docs/DECISIONS.md.
 
 Read `RULES.md` first: those rules are non-negotiable. Then `README.md` (guarantees, known gaps), `docs/DECISIONS.md` (why things are the way they are) and `docs/CHECKLIST.md` (what is built, what is not).
 
