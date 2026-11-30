@@ -7,7 +7,7 @@ import { makeHost } from '../../../src/addons/host.ts';
 import type { AddonRoute } from '../../../src/addons/host.ts';
 import { makeEnv, rid } from '../../../test/helpers.ts';
 import type { Env } from '../../../test/helpers.ts';
-import { readOnlineConfig, saveOnlineConfig } from '../backend/onlineConfig.ts';
+import { readOnlineConfig, saveOnlineConfig, setChannelSelling } from '../backend/onlineConfig.ts';
 import type { OnlineInput } from '../backend/onlineConfig.ts';
 import { readServiceability, saveServiceability } from '../backend/serviceability.ts';
 import { makeMaps } from '../backend/maps.ts';
@@ -43,6 +43,23 @@ test('online orders settings (now in the add-on): offline by default, owner turn
     const on = saveOnlineConfig(host, env.owner, rid(), input({ acceptMode: 'auto', channels: { ...OFF, website: true, zomato: true } }));
     assert.deepEqual([on.enabled, on.mode, on.acceptMode, on.channels], [true, 'online', 'auto', { ...OFF, website: true, zomato: true }]);
     assert.ok(get(env.ctx.db, "SELECT 1 FROM audit_log WHERE action = 'online.config'"));
+  } finally { env.cleanup(); }
+});
+
+test('ODS selling switches: a cashier turns one channel on or off; the last one cannot go off; off in offline mode is refused', async () => {
+  const env = makeEnv(); try {
+    const { host } = hostFor(env);
+    assert.equal(await code(() => setChannelSelling(host, env.cashier, rid(), 'swiggy', true)), 'ONLINE_OFF');
+    saveOnlineConfig(host, env.owner, rid(), input({ channels: { ...OFF, website: true, swiggy: true } }));
+    const off = setChannelSelling(host, env.cashier, rid(), 'swiggy', false);
+    assert.deepEqual(off.channels, { ...OFF, website: true });
+    assert.equal(off.enabled, true);
+    const on = setChannelSelling(host, env.cashier, rid(), 'zomato', true);
+    assert.deepEqual(on.channels, { ...OFF, website: true, zomato: true });
+    setChannelSelling(host, env.cashier, rid(), 'zomato', false);
+    assert.equal(await code(() => setChannelSelling(host, env.cashier, rid(), 'website', false)), 'LAST_CHANNEL');
+    assert.equal(await code(() => setChannelSelling(host, env.cashier, rid(), 'phone' as never, true)), 'VALIDATION');
+    assert.ok(get(env.ctx.db, "SELECT 1 FROM audit_log WHERE action = 'online.channel'"));
   } finally { env.cleanup(); }
 });
 
@@ -122,7 +139,7 @@ test('the add-on registers its routes under /api/addons/ods', async () => {
       'DELETE /api/addons/ods/hub', 'GET /api/addons/ods/config', 'GET /api/addons/ods/events', 'GET /api/addons/ods/geocode', 'GET /api/addons/ods/geocode/address', 'GET /api/addons/ods/hub', 'GET /api/addons/ods/menu-sync',
       'GET /api/addons/ods/orders', 'GET /api/addons/ods/print-options', 'GET /api/addons/ods/serviceability', 'GET /api/addons/ods/tax-groups', 'GET /api/addons/ods/tiles/:z/:x/:y',
       'POST /api/addons/ods/hub/account', 'POST /api/addons/ods/hub/pair', 'POST /api/addons/ods/menu-sync/now', 'POST /api/addons/ods/orders/:id/accept', 'POST /api/addons/ods/orders/:id/platform-action', 'POST /api/addons/ods/orders/:id/print-bill', 'POST /api/addons/ods/orders/:id/print-kot', 'POST /api/addons/ods/orders/:id/reject', 'POST /api/addons/ods/orders/:id/step',
-      'PUT /api/addons/ods/config', 'PUT /api/addons/ods/menu-sync', 'PUT /api/addons/ods/print-options', 'PUT /api/addons/ods/serviceability',
+      'PUT /api/addons/ods/channels/:channel', 'PUT /api/addons/ods/config', 'PUT /api/addons/ods/menu-sync', 'PUT /api/addons/ods/print-options', 'PUT /api/addons/ods/serviceability',
     ]);
     assert.equal(sink.routes.find((r) => r.path.endsWith('/tiles/:z/:x/:y'))!.opts.auth, false);
   } finally { for (const s of stops) await s(); env.cleanup(); }

@@ -3,8 +3,8 @@ import { AlarmClock, Bike, CheckCircle2, ChefHat, CircleAlert, Clock, Inbox, Pac
 import { BASE, host } from './host.ts';
 import { prepClock } from './arrivals.ts';
 import { setSoundOn } from './buzzer.ts';
-import { ChannelBadge, channelStripe } from './channels.tsx';
-import { CHANNEL_LABELS, useOnlineConfig } from './online.ts';
+import { ChannelBadge, channelStripe, type Channel } from './channels.tsx';
+import { CHANNEL_LABELS, setOnlineConfig, useOnlineConfig, type OnlineConfig } from './online.ts';
 import type { Order } from '../../../contract/src/types.ts';
 import type { OrderState } from '../../../contract/src/order.ts';
 
@@ -46,7 +46,6 @@ export function Ods() {
   }, [notify]);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []); // accept and preparation countdowns
 
-  const channels = online ? (Object.keys(CHANNEL_LABELS) as Array<keyof typeof CHANNEL_LABELS>).filter((c) => online.channels[c]) : [];
   const link = view?.link;
   const conn = !link ? 'Loading…' : !link.paired ? 'Not connected to an order hub' : link.state === 'connected' ? `Connected to the order hub${link.store ? ` (${link.store.name})` : ''}` : link.state === 'retrying' ? `Reconnecting… ${link.lastError ?? ''}` : 'Connecting…';
   const done = (view?.orders ?? []).filter((o) => DONE.includes(o.state)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
@@ -57,7 +56,7 @@ export function Ods() {
         <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${link?.state === 'connected' && live ? 'bg-veg/15 text-veg' : 'bg-destructive/10 text-destructive'}`}>
           {link?.state === 'connected' && live ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}{conn}
         </span>
-        {channels.map((c) => <ChannelBadge key={c} channel={c} />)}
+        {online && <SellingSwitches online={online} />}
         <button className="btn-ghost ml-auto h-9" onClick={() => { const v = !sound; setSound(v); setSoundOn(v); }} aria-label={sound ? 'Sound on' : 'Sound off'}>
           {sound ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}{sound ? 'Sound on' : 'Sound off'}
         </button>
@@ -94,6 +93,50 @@ export function Ods() {
     </PageShell>
   );
 }
+
+/**
+ * Website, App, Swiggy and Zomato with their logos, each with a selling switch. Off: that channel stops taking orders
+ * (on Swiggy and Zomato the store goes off on that platform only); the others carry on.
+ */
+function SellingSwitches({ online }: { online: OnlineConfig }) {
+  const { api, notify } = useSession();
+  const [busy, setBusy] = useState<Channel | null>(null);
+  const toggle = async (c: Channel) => {
+    const on = !online.channels[c];
+    setBusy(c);
+    try {
+      setOnlineConfig(await api.request<OnlineConfig>('PUT', `${BASE}/channels/${c}`, { on }, newKey()));
+      notify('success', on ? `${CHANNEL_LABELS[c]}: selling again.` : `${CHANNEL_LABELS[c]}: selling stopped. Turn it on here when you are ready.`);
+    } catch (e) { notify('error', messageOf(e)); } finally { setBusy(null); }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Selling on each channel">
+      {SWITCH_ORDER.map((c) => {
+        const on = online.channels[c];
+        return (
+          <button
+            key={c}
+            type="button"
+            role="switch"
+            aria-checked={on}
+            aria-label={`Selling on ${CHANNEL_LABELS[c]}`}
+            title={on ? `Selling on ${CHANNEL_LABELS[c]}. Click to stop.` : `Not selling on ${CHANNEL_LABELS[c]}. Click to start.`}
+            disabled={busy !== null}
+            onClick={() => void toggle(c)}
+            className={`inline-flex h-10 items-center gap-2 rounded-full border px-2.5 pr-2 transition ${on ? 'border-border bg-card' : 'border-dashed border-border bg-muted/60'} disabled:opacity-60`}
+          >
+            <span className={on ? '' : 'opacity-50 grayscale'}><ChannelBadge channel={c} /></span>
+            <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? 'bg-veg' : 'bg-muted-foreground/40'}`} aria-hidden="true">
+              <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? 'left-[18px]' : 'left-0.5'}`} />
+            </span>
+            <span className={`w-6 text-left text-xs font-semibold ${on ? 'text-veg' : 'text-muted-foreground'}`}>{busy === c ? '…' : on ? 'On' : 'Off'}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+const SWITCH_ORDER: Channel[] = ['website', 'app', 'swiggy', 'zomato'];
 
 function OrderCard({ o, acceptMode }: { o: LocalOrder; acceptMode: 'manual' | 'auto' }) {
   const { api, fail, notify, withApproval } = useSession();
