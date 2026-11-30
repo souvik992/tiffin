@@ -3,7 +3,8 @@
 //
 //   npm run release                 build quickPOS + ODS (Windows) and quickPOS for Android, then upload them all
 //   npm run release -- --no-build   upload the installers already built (the newest version of each)
-//   npm run release -- --only tiffin    (or --only ods, --only android: the 64-bit and 32-bit APKs)
+//   npm run release -- --only tiffin    (or --only ods, --only android: the 64-bit and 32-bit APKs, --only mac: the
+//                                       disk images GitHub built for this commit; push and run build.yml first)
 //   npm run release -- --allow-dirty    build even with uncommitted changes (not recommended)
 //
 // Where to upload: %USERPROFILE%\.dinepos\release.json  {"hubUrl": "https://cloud.example.com", "adminKey": "..."}
@@ -15,7 +16,7 @@
 // Android Studio (its JDK, jbr, is used as JAVA_HOME unless JAVA_HOME is set) and the Android SDK.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { homedir } from 'node:os';
@@ -43,6 +44,7 @@ const ANDROID_BUILD = [
   { cwd: 'android', cmd: process.platform === 'win32' ? '.\\gradlew.bat' : './gradlew', args: ['assembleRelease'], env: { JAVA_HOME: process.env.JAVA_HOME || STUDIO_JBR } },
 ];
 const APK_DIR = path.join(repo, 'android', 'app', 'build', 'outputs', 'apk', 'release');
+const MAC_DIR = path.join(repo, 'desktop', 'release-ci');
 const ITEMS = [
   { id: 'tiffin', name: 'quickPOS', dir: path.join(repo, 'desktop', 'release'), file: /^quickPOS-Setup-(.+)\.exe$/, build: POS_BUILD },
   {
@@ -61,8 +63,29 @@ const ITEMS = [
     id: 'tiffin-android-32', name: 'quickPOS for Android (32-bit)', dir: APK_DIR, file: /^quickPOS-(\d+\.\d+\.\d+)-armeabi-v7a-release\.apk$/,
     builtWith: 'tiffin-android', needs: () => path.join(homedir(), '.tiffinpos', 'android-signing', 'release.properties'),
   },
+  // quickPOS for Mac: built only on GitHub's Mac machines (build.yml, artifact TiffinPOS-Mac). "Building" here downloads
+  // the disk images of the newest successful run for this very commit (gh CLI, signed in): push and run the workflow first.
+  { id: 'tiffin-mac', name: 'quickPOS for Mac (Apple chip)', dir: MAC_DIR, file: /^quickPOS-(\d+\.\d+\.\d+)-mac-arm64\.dmg$/, fetch: fetchMac },
+  { id: 'tiffin-mac-intel', name: 'quickPOS for Mac (Intel)', dir: MAC_DIR, file: /^quickPOS-(\d+\.\d+\.\d+)-mac-x64\.dmg$/, builtWith: 'tiffin-mac' },
 ].filter((i) => !only || [i.id, i.builtWith].some((x) => x === only || x === `tiffin-${only}`));
-if (!ITEMS.length) fail('--only must be tiffin, ods or android');
+if (!ITEMS.length) fail('--only must be tiffin, ods, android or mac');
+
+/**
+ * The Mac disk images of GitHub's newest finished build of this commit whose Mac job passed (another job, such as
+ * Android, may have failed), into desktop/release-ci (replaced).
+ */
+function fetchMac() {
+  const sha = git(['rev-parse', 'HEAD']);
+  const runs = JSON.parse(execFileSync('gh', ['run', 'list', '--workflow', 'build.yml', '--commit', sha, '--status', 'completed', '--json', 'databaseId', '-L', '5'], { cwd: repo, encoding: 'utf8' }));
+  for (const r of runs) {
+    const jobs = JSON.parse(execFileSync('gh', ['run', 'view', String(r.databaseId), '--json', 'jobs'], { cwd: repo, encoding: 'utf8' })).jobs;
+    if (!jobs.some((j) => /mac/i.test(j.name) && j.conclusion === 'success')) continue;
+    rmSync(MAC_DIR, { recursive: true, force: true });
+    execFileSync('gh', ['run', 'download', String(r.databaseId), '-n', 'TiffinPOS-Mac', '-D', MAC_DIR], { cwd: repo, stdio: 'inherit' });
+    return null;
+  }
+  return `no finished GitHub build of ${sha.slice(0, 7)} with a passing Mac job (push, then: gh workflow run build.yml --ref <branch>)`;
+}
 
 function fail(msg) { console.error(`\n✖ ${msg}\n`); process.exit(1); }
 
@@ -148,6 +171,13 @@ if (!flag('--no-build')) {
   for (const item of ITEMS) {
     if (item.needs && !existsSync(item.needs())) { console.warn(`\n! ${item.name} skipped: its signing key (${item.needs()}) is not on this PC.`); continue; }
     if (item.builtWith) { if (built.includes(item.builtWith)) built.push(item.id); continue; } // made by that item's build
+    if (item.fetch) {
+      console.warn(`\n=== Fetching ${item.name} from GitHub`);
+      const why = item.fetch();
+      if (why) { console.warn(`! ${item.name} skipped: ${why}`); continue; }
+      built.push(item.id);
+      continue;
+    }
     console.warn(`\n=== Building ${item.name}`);
     for (const step of [...(item.before?.() ?? []), ...item.build]) run(step);
     built.push(item.id);

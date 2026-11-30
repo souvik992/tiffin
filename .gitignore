@@ -12,6 +12,7 @@ ui/dist/
 ui/dist-manager/
 desktop/dist/
 desktop/release/
+desktop/release-ci/
 addons/dist/
 addons/*/.build/
 
